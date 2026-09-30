@@ -12,6 +12,8 @@
                 <field name="mkt_state"/>
                 <field name="amount_total" sum="Total"/>
                 <field name="sale_order_id"/>
+                <field name="to_accept" optional="show"/>
+                <field name="accepted_date" optional="hide"/>
                 <field name="state" widget="badge"
                        decoration-success="state == 'done'" decoration-danger="state == 'error'"
                        decoration-info="state == 'new'"/>
@@ -28,6 +30,9 @@
                 <header>
                     <button name="action_retry" type="object" string="Reintentar" class="btn-primary"
                             invisible="state not in ('new', 'error')"/>
+                    <button name="action_accept" type="object" string="Aceptar pedido" class="btn-primary"
+                            invisible="not to_accept or not sale_order_id"
+                            confirm="Se le avisará al marketplace que surtes este pedido completo. No se puede deshacer. ¿Continuar?"/>
                     <field name="state" widget="statusbar" statusbar_visible="new,done"/>
                 </header>
                 <sheet>
@@ -35,6 +40,10 @@
                     <div class="alert alert-danger" role="alert" invisible="state != 'error'">
                         <field name="message" readonly="1"/>
                     </div>
+                    <div class="alert alert-warning" role="alert" invisible="state == 'error' or not message">
+                        <field name="message" readonly="1"/>
+                    </div>
+                    <field name="to_accept" invisible="1"/>
                     <group>
                         <group>
                             <field name="channel_id" readonly="1"/>
@@ -46,6 +55,7 @@
                             <field name="customer_name" readonly="1"/>
                             <field name="amount_total" readonly="1"/>
                             <field name="sale_order_id"/>
+                            <field name="accepted_date" invisible="not accepted_date"/>
                             <field name="last_sync_date"/>
                         </group>
                     </group>
@@ -69,6 +79,7 @@
                 <field name="customer_name"/>
                 <field name="channel_id"/>
                 <filter name="to_check" string="Requieren atención" domain="[('state', 'in', ('new', 'error'))]"/>
+                <filter name="to_accept" string="Por aceptar" domain="[('to_accept', '=', True)]"/>
                 <filter name="error" string="Con error" domain="[('state', '=', 'error')]"/>
                 <filter name="done" string="Pedido creado" domain="[('state', '=', 'done')]"/>
                 <separator/>
@@ -97,4 +108,5 @@
         <field name="state">code</field>
         <field name="code">records.filtered(lambda o: o.state in ('new', 'error')).action_process()</field>
     </record>
+
 </odoo>

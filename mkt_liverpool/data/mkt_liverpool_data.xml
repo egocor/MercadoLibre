@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Orders imported before this version do not know yet if they wait for acceptance. -->
+    <function model="mkt.order" name="_refresh_to_accept"/>
+</odoo>

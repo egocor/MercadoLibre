@@ -1,7 +1,7 @@
 import json
 import unicodedata
 
-from odoo import fields, models
+from odoo import api, fields, models
 from odoo.exceptions import UserError
 
 
@@ -45,11 +45,28 @@ class MktOrder(models.Model):
     sale_order_id = fields.Many2one("sale.order", string="Pedido de venta", readonly=True, copy=False)
     payload = fields.Text(string="Datos recibidos (JSON)", readonly=True)
     last_sync_date = fields.Datetime(string="Última actualización", readonly=True)
+    accepted_date = fields.Datetime(string="Aceptado el", readonly=True, copy=False)
+    to_accept = fields.Boolean(
+        string="Por aceptar",
+        readonly=True,
+        copy=False,
+        help="El marketplace espera que el vendedor acepte el pedido.",
+    )
 
     _external_uniq = models.Constraint(
         "UNIQUE(channel_id, external_id)",
         "El pedido ya existe en este canal.",
     )
+
+    @api.model
+    def _refresh_to_accept(self):
+        """Called when an adapter is installed, for orders imported before."""
+        for order in self.search([("payload", "!=", False)]):
+            norm = order.channel_id._adapter_normalize_order(json.loads(order.payload))
+            order.to_accept = order._is_to_accept(norm)
+
+    def _is_to_accept(self, norm):
+        return bool(norm.get("importable") and norm.get("to_accept") and not self.accepted_date)
 
     # ------------------------------------------------------------------
     # Import
@@ -68,6 +85,7 @@ class MktOrder(models.Model):
             "last_sync_date": fields.Datetime.now(),
         }
         order = self.search([("channel_id", "=", channel.id), ("external_id", "=", norm["external_id"])])
+        vals["to_accept"] = order._is_to_accept(norm)
         if order:
             order.write(vals)
             # An order that was not importable (e.g. still unknown state) may
@@ -93,6 +111,46 @@ class MktOrder(models.Model):
 
     def action_retry(self):
         return self.action_process()
+
+    # ------------------------------------------------------------------
+    # Accept
+    # ------------------------------------------------------------------
+    def action_accept(self):
+        """Tell the marketplace that the seller will fulfil the order, then
+        confirm the sale. Errors are kept on each order instead of raised:
+        once the marketplace accepted, that fact must never be rolled back."""
+        done = failed = 0
+        for order in self.filtered("to_accept"):
+            if not order.sale_order_id:
+                order.message = self.env._("Primero hay que crear el pedido de venta.")
+                failed += 1
+                continue
+            try:
+                with self.env.cr.savepoint():
+                    order.channel_id._adapter_accept_order(order)
+            except Exception as e:  # noqa: BLE001
+                order.message = self.env._("No se aceptó: %s", e)
+                failed += 1
+                continue
+            order.write({"accepted_date": fields.Datetime.now(), "to_accept": False, "message": False})
+            done += 1
+            try:
+                with self.env.cr.savepoint():
+                    order.sale_order_id.with_company(order.company_id).action_confirm()
+            except Exception as e:  # noqa: BLE001
+                order.message = self.env._(
+                    "Aceptado en el marketplace, pero el pedido de venta no se confirmó: %s", e
+                )
+        return {
+            "type": "ir.actions.client",
+            "tag": "display_notification",
+            "params": {
+                "title": self.env._("Aceptar pedidos"),
+                "message": self.env._("Aceptados: %(done)s. Sin aceptar: %(failed)s.", done=done, failed=failed),
+                "type": "warning" if failed else "success",
+                "next": {"type": "ir.actions.client", "tag": "soft_reload"},
+            },
+        }
 
     def _process(self):
         self.ensure_one()

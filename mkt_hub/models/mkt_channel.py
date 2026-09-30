@@ -87,6 +87,7 @@ class MktChannel(models.Model):
                 "external_id": str, "name": str, "date": datetime, "state": str,
                 "currency": "MXN", "amount_total": float,
                 "importable": bool,          # False: store it but never create a sale
+                "to_accept": bool,           # waiting for the seller to accept it
                 "skip_reason": str | False,
                 "customer": {"external_id", "name", "email", "phone", "street",
                              "street2", "zip", "city", "state", "country_code"},
@@ -94,6 +95,10 @@ class MktChannel(models.Model):
             }
         """
         raise UserError(self.env._("El marketplace %s no sabe leer pedidos.", self.backend))
+
+    def _adapter_accept_order(self, order):
+        """Accept every line of ``order`` in the marketplace; raise on failure."""
+        raise UserError(self.env._("El marketplace %s no sabe aceptar pedidos.", self.backend))
 
     def _adapter_test_connection(self):
         raise UserError(self.env._("El marketplace %s no tiene prueba de conexión.", self.backend))

@@ -1,11 +1,12 @@
 {
     "name": "Marketplace Hub - Liverpool",
-    "version": "19.0.0.1.0",
+    "version": "19.0.0.2.0",
     "summary": "Conector de Liverpool Marketplace (Entrada Única) para el hub",
     "description": """
 Adaptador de Liverpool para el Marketplace Hub.
 
-Fase actual: importación de pedidos (EUREM-11 Consulta de pedidos).
+* Importación de pedidos (EUREM-11 Consulta de pedidos)
+* Aceptación de pedidos (EUREM-21)
 """,
     "author": "Egocor",
     "license": "LGPL-3",
@@ -13,6 +14,7 @@ Fase actual: importación de pedidos (EUREM-11 Consulta de pedidos).
     "depends": ["mkt_hub"],
     "data": [
         "views/mkt_channel_views.xml",
+        "data/mkt_liverpool_data.xml",
     ],
     "installable": True,
 }

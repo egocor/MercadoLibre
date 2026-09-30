@@ -112,6 +112,55 @@ class MktChannel(models.Model):
         )
         return self.env._("Conexión correcta. La tienda tiene %s pedidos.", data.get("total_count", 0))
 
+    def _lv_get_order(self, commercial_id):
+        data = self._lv_json(
+            self._lv_request(
+                "GET",
+                "ordermanagement/orders",
+                "EUREM-11 consulta de un pedido",
+                params={"shop_id": self.lv_shop_id, "commercial_ids": commercial_id},
+                accept=ACCEPT_PRIVATE_V1,
+            )
+        )
+        orders = [o for o in data.get("orders") or [] if o.get("commercial_id") == commercial_id]
+        if len(orders) != 1:
+            raise UserError(self.env._("Liverpool no devolvió el pedido %s.", commercial_id))
+        return orders[0]
+
+    def _adapter_accept_order(self, order):
+        """EUREM-21. The manual asks to check the current state with EUREM-11
+        first, and to list *every* line: a line left out is refused."""
+        if self.backend != "liverpool":
+            return super()._adapter_accept_order(order)
+        raw = self._lv_get_order(order.external_id)
+        self.env["mkt.order"]._upsert_from_raw(self, raw)
+        if raw.get("order_state") != "WAITING_ACCEPTANCE":
+            raise UserError(
+                self.env._("En Liverpool el pedido ya está en %s; no se envió la aceptación.", raw.get("order_state"))
+            )
+        line_ids = [line["order_line_id"] for line in raw.get("order_lines") or []]
+        sale_refs = set(order.sale_order_id.order_line.mapped("mkt_line_ref"))
+        if not line_ids or set(line_ids) != sale_refs:
+            raise UserError(
+                self.env._(
+                    "Las líneas en Liverpool (%(lv)s) no coinciden con el pedido de venta (%(so)s).",
+                    lv=", ".join(line_ids),
+                    so=", ".join(sorted(r for r in sale_refs if r)),
+                )
+            )
+        response = self._lv_request(
+            "PUT",
+            f"ordermanagement/orders/{order.external_id}/accept",
+            "EUREM-21 aceptación de pedido",
+            params={"shop_id": self.lv_shop_id},
+            json={"items": [{"id": line_id, "accepted": True, "reason": ""} for line_id in line_ids]},
+        )
+        if not response.ok:
+            raise UserError(
+                self.env._("Liverpool devolvió %(code)s: %(body)s", code=response.status_code, body=response.text[:500])
+            )
+        return True
+
     def _adapter_fetch_orders(self, date_from, date_to):
         if self.backend != "liverpool":
             return super()._adapter_fetch_orders(date_from, date_to)
@@ -163,6 +212,7 @@ class MktChannel(models.Model):
             "currency": raw.get("currency_iso_code") or "MXN",
             "amount_total": raw.get("total_price") or raw.get("price") or 0.0,
             "importable": not skip_reason,
+            "to_accept": state == "WAITING_ACCEPTANCE",
             "skip_reason": skip_reason,
             "customer": {
                 "external_id": customer.get("customer_id"),
