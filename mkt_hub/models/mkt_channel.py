@@ -96,6 +96,10 @@ class MktChannel(models.Model):
         """
         raise UserError(self.env._("El marketplace %s no sabe leer pedidos.", self.backend))
 
+    def _adapter_send_packages(self, order):
+        """Send the parcels (``order.package_ids``) to the marketplace; raise on failure."""
+        raise UserError(self.env._("El marketplace %s no recibe datos de paquetes.", self.backend))
+
     def _adapter_accept_order(self, order):
         """Accept every line of ``order`` in the marketplace; raise on failure."""
         raise UserError(self.env._("El marketplace %s no sabe aceptar pedidos.", self.backend))

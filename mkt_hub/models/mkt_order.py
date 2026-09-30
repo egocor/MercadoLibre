@@ -46,6 +46,15 @@ class MktOrder(models.Model):
     payload = fields.Text(string="Datos recibidos (JSON)", readonly=True)
     last_sync_date = fields.Datetime(string="Última actualización", readonly=True)
     accepted_date = fields.Datetime(string="Aceptado el", readonly=True, copy=False)
+    package_ids = fields.One2many("mkt.order.package", "order_id", string="Paquetes", copy=False)
+    package_count = fields.Integer(string="Guías", compute="_compute_package_count")
+    packages_sent_date = fields.Datetime(
+        string="Paquetes enviados el",
+        readonly=True,
+        copy=False,
+        help="Cuándo se mandaron al marketplace las medidas de los paquetes. "
+        "Se borra si después se cambian los paquetes.",
+    )
     to_accept = fields.Boolean(
         string="Por aceptar",
         readonly=True,
@@ -58,12 +67,19 @@ class MktOrder(models.Model):
         "El pedido ya existe en este canal.",
     )
 
+    @api.depends("package_ids")
+    def _compute_package_count(self):
+        for order in self:
+            order.package_count = len(order.package_ids)
+
     @api.model
     def _refresh_to_accept(self):
         """Called when an adapter is installed, for orders imported before."""
         for order in self.search([("payload", "!=", False)]):
             norm = order.channel_id._adapter_normalize_order(json.loads(order.payload))
             order.to_accept = order._is_to_accept(norm)
+            if order.to_accept and order.sale_order_id and not order.package_ids:
+                order._compute_packages()
 
     def _is_to_accept(self, norm):
         return bool(norm.get("importable") and norm.get("to_accept") and not self.accepted_date)
@@ -111,6 +127,45 @@ class MktOrder(models.Model):
 
     def action_retry(self):
         return self.action_process()
+
+    # ------------------------------------------------------------------
+    # Packages
+    # ------------------------------------------------------------------
+    def action_compute_packages(self):
+        for order in self:
+            order._compute_packages()
+        return True
+
+    def _compute_packages(self):
+        """One parcel per piece, using each product's standard box (see the
+        product category). They can be edited before sending them."""
+        self.ensure_one()
+        commands = [fields.Command.clear()]
+        sequence = 0
+        for line in self.sale_order_id.order_line.filtered(lambda l: l.product_id.type == "consu"):
+            dims = line.product_id._mkt_shipping_dims()
+            for __ in range(int(line.product_uom_qty)):
+                sequence += 1
+                commands.append(fields.Command.create(dict(dims, sequence=sequence, product_id=line.product_id.id)))
+        self.package_ids = commands
+
+    def action_send_packages(self):
+        self.ensure_one()
+        if not self.to_accept:
+            raise UserError(self.env._("Solo se pueden mandar paquetes de un pedido que está por aceptar."))
+        if not self.package_ids:
+            raise UserError(self.env._("El pedido no tiene paquetes. Presiona \"Calcular paquetes\"."))
+        incomplete = self.package_ids.filtered(lambda p: not (p.length and p.width and p.height and p.weight > 0))
+        if incomplete:
+            raise UserError(
+                self.env._(
+                    "Faltan medidas o peso en: %s. Revisa la caja estándar de su categoría.",
+                    ", ".join(incomplete.mapped(lambda p: p.product_id.display_name or str(p.sequence))),
+                )
+            )
+        self.channel_id._adapter_send_packages(self)
+        self.write({"packages_sent_date": fields.Datetime.now(), "message": False})
+        return True
 
     # ------------------------------------------------------------------
     # Accept
@@ -163,6 +218,8 @@ class MktOrder(models.Model):
         partner = self._get_partner(norm["customer"])
         sale = self._create_sale_order(norm, partner, products)
         self.write({"state": "done", "sale_order_id": sale.id, "message": False})
+        if self.to_accept and not self.package_ids:
+            self._compute_packages()
 
     def _match_products(self, lines):
         product_map = self.env["mkt.product.map"]

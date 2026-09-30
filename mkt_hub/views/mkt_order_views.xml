@@ -13,6 +13,8 @@
                 <field name="amount_total" sum="Total"/>
                 <field name="sale_order_id"/>
                 <field name="to_accept" optional="show"/>
+                <field name="package_count" optional="show"/>
+                <field name="packages_sent_date" optional="hide"/>
                 <field name="accepted_date" optional="hide"/>
                 <field name="state" widget="badge"
                        decoration-success="state == 'done'" decoration-danger="state == 'error'"
@@ -30,6 +32,11 @@
                 <header>
                     <button name="action_retry" type="object" string="Reintentar" class="btn-primary"
                             invisible="state not in ('new', 'error')"/>
+                    <button name="action_send_packages" type="object" string="Enviar paquetes" class="btn-primary"
+                            invisible="not to_accept or not package_ids or packages_sent_date"
+                            confirm="Se mandarán al marketplace las medidas, el peso y el número de guías de este pedido. ¿Continuar?"/>
+                    <button name="action_compute_packages" type="object" string="Calcular paquetes"
+                            invisible="not to_accept or not sale_order_id"/>
                     <button name="action_accept" type="object" string="Aceptar pedido" class="btn-primary"
                             invisible="not to_accept or not sale_order_id"
                             confirm="Se le avisará al marketplace que surtes este pedido completo. No se puede deshacer. ¿Continuar?"/>
@@ -55,11 +62,25 @@
                             <field name="customer_name" readonly="1"/>
                             <field name="amount_total" readonly="1"/>
                             <field name="sale_order_id"/>
+                            <field name="packages_sent_date" invisible="not packages_sent_date"/>
                             <field name="accepted_date" invisible="not accepted_date"/>
                             <field name="last_sync_date"/>
                         </group>
                     </group>
                     <notebook>
+                        <page string="Paquetes" name="packages">
+                            <field name="package_ids" readonly="not to_accept">
+                                <list editable="bottom">
+                                    <field name="sequence" widget="handle"/>
+                                    <field name="product_id"/>
+                                    <field name="length"/>
+                                    <field name="width"/>
+                                    <field name="height"/>
+                                    <field name="weight"/>
+                                </list>
+                            </field>
+                            <p class="text-muted">Un paquete = una guía. Se calculan con la caja estándar de la categoría de cada prenda; puedes cambiarlos antes de enviarlos.</p>
+                        </page>
                         <page string="Datos recibidos" name="payload">
                             <field name="payload" widget="ace" options="{'mode': 'js'}"/>
                         </page>

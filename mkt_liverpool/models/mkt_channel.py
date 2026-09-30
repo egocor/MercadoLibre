@@ -1,4 +1,5 @@
 import logging
+import math
 import time
 
 import requests
@@ -18,6 +19,9 @@ LIVERPOOL_URLS = {
 # Liverpool answers 406 to "Accept: application/json" on these endpoints.
 ACCEPT_PRIVATE_V1 = "application/vnd.private.api.v1+json"
 PAGE_SIZE = 100  # maximum allowed by EUREM-11
+
+# Softline parcel limits from the orders manual (EUREM-31).
+PACKAGE_LIMITS = {"weight": 35, "height": 100, "length": 120, "width": 100}
 
 # States in which the seller still has something to do with the order.
 IMPORTABLE_STATES = {"WAITING_ACCEPTANCE", "SHIPPING", "SHIPPED", "TO_COLLECT", "RECEIVED"}
@@ -126,6 +130,55 @@ class MktChannel(models.Model):
         if len(orders) != 1:
             raise UserError(self.env._("Liverpool no devolvió el pedido %s.", commercial_id))
         return orders[0]
+
+    def _lv_package_fields(self, order):
+        """EUREM-31 body: whole numbers only, one value per parcel joined by
+        "|", and the declared value is the total of the order."""
+        packages = order.package_ids.sorted("sequence")
+        values = {
+            "length": [p.length for p in packages],
+            "height": [p.height for p in packages],
+            "width": [p.width for p in packages],
+            "weight": [max(1, math.ceil(p.weight)) for p in packages],
+        }
+        too_big = [
+            f"{code} {value} (máx. {PACKAGE_LIMITS[code]})"
+            for code, row in values.items()
+            for value in row
+            if value > PACKAGE_LIMITS[code]
+        ]
+        if too_big:
+            raise UserError(self.env._("Paquete fuera de los límites de Liverpool: %s", ", ".join(too_big)))
+        fields_ = [
+            {"code": "mkp-numberof-trackid", "value": str(len(packages))},
+            {"code": "declared-value", "value": str(max(1, math.ceil(order.amount_total)))},
+        ]
+        fields_ += [{"code": code, "value": "|".join(str(v) for v in row)} for code, row in values.items()]
+        return {"order_additional_fields": fields_}
+
+    def _adapter_send_packages(self, order):
+        """EUREM-31. Only while the order waits for acceptance: the manual
+        asks to check the state with EUREM-11 right before."""
+        if self.backend != "liverpool":
+            return super()._adapter_send_packages(order)
+        body = self._lv_package_fields(order)  # validate before any call
+        raw = self._lv_get_order(order.external_id)
+        if raw.get("order_state") != "WAITING_ACCEPTANCE":
+            raise UserError(
+                self.env._("En Liverpool el pedido ya está en %s; no se enviaron los paquetes.", raw.get("order_state"))
+            )
+        response = self._lv_request(
+            "PUT",
+            f"ordermanagement/orders/{order.external_id}/additional_fields",
+            "EUREM-31 datos de paquetes",
+            params={"shop_ids": self.lv_shop_id},
+            json=body,
+        )
+        if not response.ok:
+            raise UserError(
+                self.env._("Liverpool devolvió %(code)s: %(body)s", code=response.status_code, body=response.text[:500])
+            )
+        return True
 
     def _adapter_accept_order(self, order):
         """EUREM-21. The manual asks to check the current state with EUREM-11

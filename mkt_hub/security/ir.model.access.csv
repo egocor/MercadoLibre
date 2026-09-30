@@ -7,3 +7,5 @@ access_mkt_product_map_user,mkt.product.map user,model_mkt_product_map,group_mkt
 access_mkt_product_map_manager,mkt.product.map manager,model_mkt_product_map,group_mkt_manager,1,1,1,1
 access_mkt_log_user,mkt.log user,model_mkt_log,group_mkt_user,1,0,0,0
 access_mkt_log_manager,mkt.log manager,model_mkt_log,group_mkt_manager,1,0,0,1
+access_mkt_order_package_user,mkt.order.package user,model_mkt_order_package,group_mkt_user,1,1,1,1
+access_mkt_order_package_manager,mkt.order.package manager,model_mkt_order_package,group_mkt_manager,1,1,1,1

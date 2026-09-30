@@ -1,11 +1,12 @@
 {
     "name": "Marketplace Hub - Liverpool",
-    "version": "19.0.0.2.0",
+    "version": "19.0.0.3.0",
     "summary": "Conector de Liverpool Marketplace (Entrada Única) para el hub",
     "description": """
 Adaptador de Liverpool para el Marketplace Hub.
 
 * Importación de pedidos (EUREM-11 Consulta de pedidos)
+* Datos de paquetes: medidas, peso y número de guías (EUREM-31)
 * Aceptación de pedidos (EUREM-21)
 """,
     "author": "Egocor",
