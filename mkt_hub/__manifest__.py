@@ -1,6 +1,6 @@
 {
     "name": "Marketplace Hub",
-    "version": "19.0.0.6.0",
+    "version": "19.0.0.7.0",
     "summary": "Núcleo para conectar Odoo con marketplaces (pedidos, catálogo, bitácora)",
     "description": """
 Hub de marketplaces

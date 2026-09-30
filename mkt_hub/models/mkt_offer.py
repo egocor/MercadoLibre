@@ -9,10 +9,13 @@ from odoo.exceptions import UserError
 
 _logger = logging.getLogger(__name__)
 
-# Offer values the hub tracks. A change in any of them is sent to the
-# marketplace; prices travel together because min < price < max must hold.
+# Offer values the hub tracks. An update carries only the ones that changed
+# (the offers manual: "solo manda los campos que realmente vas a actualizar").
 PRICE_KEYS = ("price", "min_price", "max_price")
-UPDATE_GROUPS = (PRICE_KEYS, ("quantity",), ("leadtime",))
+UPDATE_KEYS = (*PRICE_KEYS, "quantity", "leadtime")
+# Not returned by the offers query: after a reconciliation they are unknown
+# and are only sent once a value accepted by the marketplace is on record.
+KNOWN_AFTER_SEND = ("min_price", "max_price", "leadtime")
 DIM_KEYS = ("weight", "length", "width", "height")
 
 
@@ -38,11 +41,6 @@ class MktChannel(models.Model):
         help="Se restan a la existencia disponible antes de publicarla.",
     )
     offer_leadtime = fields.Integer(string="Días para enviar", default=2)
-    offer_send_zero_qty = fields.Boolean(
-        string="Publicar existencia 0",
-        help="Si está apagado, cuando un producto se queda sin existencia la "
-        "oferta se marca con problema y no se manda nada.",
-    )
     auto_offers = fields.Boolean(
         string="Enviar cambios de ofertas automáticamente",
         help="Lo usa la tarea programada 'Marketplaces: sincronizar ofertas'.",
@@ -150,7 +148,18 @@ class MktChannel(models.Model):
         pending.action_check_status()
         return self._offer_notification(
             self.env._("Revisar estatus"),
-            self.env._("Envíos revisados: %s.", len(pending)),
+            self.env._("Envíos revisados: %(n)s. Con reporte de errores por consultar: %(r)s.",
+                       n=len(pending), r=len(pending.filtered(lambda i: i.state == "to_report"))),
+            False,
+        )
+
+    def action_fetch_offer_reports(self):
+        self.ensure_one()
+        pending = self.offer_import_ids.filtered(lambda i: i.state == "to_report")
+        pending.action_fetch_error_report()
+        return self._offer_notification(
+            self.env._("Reportes de errores"),
+            self.env._("Reportes consultados: %s.", len(pending)),
             False,
         )
 
@@ -305,6 +314,7 @@ class MktChannel(models.Model):
             try:
                 with self.env.cr.savepoint():
                     channel.offer_import_ids.filtered(lambda i: i.state == "sent").action_check_status()
+                    channel.offer_import_ids.filtered(lambda i: i.state == "to_report").action_fetch_error_report()
                     channel._push_offers()
             except Exception:
                 _logger.exception("Canal %s: falló la sincronización de ofertas", channel.name)
@@ -386,7 +396,7 @@ class MktProductMap(models.Model):
             "max_price": math.ceil(price * channel.offer_max_price_pct / 100),
             "quantity": self._offer_quantity(),
             "leadtime": channel.offer_leadtime,
-            "weight": max(1, math.ceil(dims["weight"])) if dims["weight"] else 0,
+            "weight": dims["weight"] or 0,
             "length": dims["length"] or 0,
             "width": dims["width"] or 0,
             "height": dims["height"] or 0,
@@ -405,7 +415,9 @@ class MktProductMap(models.Model):
             ))
         if values["min_price"] < 1:
             problems.append(env._("El precio mínimo quedó en 0."))
-        if values["quantity"] <= 0 and not self.channel_id.offer_send_zero_qty:
+        # Offers manual: quantity is a positive integer and "no actualices
+        # información en ceros". How to show a sold-out offer is still open.
+        if values["quantity"] <= 0:
             problems.append(env._("Sin existencia en %s: no se manda 0.", self.channel_id.warehouse_id.name))
         if operation == "create":
             if not values["product_ref"]:
@@ -422,18 +434,12 @@ class MktProductMap(models.Model):
             "price": self.sent_price, "min_price": self.sent_min_price, "max_price": self.sent_max_price,
             "quantity": self.sent_qty, "leadtime": self.sent_leadtime,
         }
-        changed = []
-        for group in UPDATE_GROUPS:
-            if group == PRICE_KEYS:
-                if values["price"] != sent["price"]:
-                    changed += PRICE_KEYS
-            elif group == ("leadtime",):
-                # Unknown after a reconciliation: never re-send a value that may be equal.
-                if sent["leadtime"] and values["leadtime"] != sent["leadtime"]:
-                    changed.append("leadtime")
-            elif values[group[0]] != sent[group[0]]:
-                changed += group
-        return tuple(changed)
+        # Sending a value equal to the current one is refused by the
+        # marketplace, so an unknown value is never sent as an update.
+        return tuple(
+            key for key in UPDATE_KEYS
+            if values[key] != sent[key] and (sent[key] or key not in KNOWN_AFTER_SEND)
+        )
 
 
 class MktOfferImport(models.Model):
@@ -456,7 +462,8 @@ class MktOfferImport(models.Model):
     file_name = fields.Char(readonly=True)
     offer_ids = fields.Many2many("mkt.product.map", string="Ofertas", readonly=True)
     state = fields.Selection(
-        [("sent", "Enviado"), ("done", "Terminado"), ("error", "Con errores")],
+        [("sent", "Enviado"), ("to_report", "Reporte de errores por consultar"),
+         ("done", "Terminado"), ("error", "Con errores")],
         default="sent", required=True, readonly=True, index=True,
     )
     status = fields.Char(string="Estatus del marketplace", readonly=True)
@@ -487,24 +494,30 @@ class MktOfferImport(models.Model):
         })
         if not result.get("finished"):
             return
-        errors, report = {}, False
         if result.get("has_error_report"):
-            # Only when the marketplace says a report exists: asking for a
-            # missing one answers 404, which counts as a failed call.
-            errors, report = channel._adapter_offer_import_errors(self)
-        self._apply_result(errors, report, failed=not result.get("ok", True))
+            # The report is asked separately, and only when it exists: asking
+            # for a missing one answers 404, which counts as a failed call.
+            self.state = "to_report"
+            return
+        self._apply_result({}, False)
 
-    def _apply_result(self, errors, report, failed=False):
+    def action_fetch_error_report(self):
+        for offer_import in self.filtered(lambda i: i.state == "to_report"):
+            errors, report = offer_import.channel_id._adapter_offer_import_errors(offer_import)
+            offer_import._apply_result(errors, report)
+
+    def _apply_result(self, errors, report):
         lines = json.loads(self.lines_json or "{}")
         now = fields.Datetime.now()
-        general = self.env._("El marketplace no procesó el archivo (%s).", self.status)
+        # A report nobody could match to a SKU still means something failed.
+        general = self.env._("Revisa el reporte de errores del envío %s.", self.name) if report and not errors else False
         for offer in self.offer_ids:
             if offer.offer_import_id == self:
                 offer.offer_import_id = False
             sent = lines.get(offer.external_sku)
             if sent is None:
                 continue
-            error = errors.get(offer.external_sku) or (general if failed and not errors else False)
+            error = errors.get(offer.external_sku) or general
             if error:
                 offer.write({"offer_state": "error", "offer_message": error, "offer_import_error": True})
                 continue
@@ -517,4 +530,4 @@ class MktOfferImport(models.Model):
                 if key in sent:
                     vals[field] = sent[key]
             offer.write(vals)
-        self.write({"state": "error" if errors or failed else "done", "error_report": report})
+        self.write({"state": "error" if errors or general else "done", "error_report": report})

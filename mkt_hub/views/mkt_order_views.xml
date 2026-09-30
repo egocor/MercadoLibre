@@ -40,10 +40,15 @@
                     <button name="action_accept" type="object" string="Aceptar pedido" class="btn-primary"
                             invisible="not to_accept or not sale_order_id or not packages_sent_date"
                             confirm="Se le avisará al marketplace que surtes este pedido completo. No se puede deshacer. ¿Continuar?"/>
+                    <button name="action_fetch_documents" type="object" string="Consultar documentos"
+                            class="btn-primary" invisible="not accepted_date or label_documents"
+                            confirm="Se consultará en el marketplace qué documentos tiene este pedido. ¿Continuar?"/>
                     <button name="action_fetch_labels" type="object" string="Descargar guías" class="btn-primary"
-                            invisible="not accepted_date or labels_date"/>
+                            invisible="not label_documents or labels_date"
+                            confirm="Se descargarán del marketplace las guías de este pedido. ¿Continuar?"/>
                     <button name="action_fetch_labels" type="object" string="Volver a descargar guías"
-                            invisible="not labels_date"/>
+                            invisible="not labels_date"
+                            confirm="Se descargarán otra vez del marketplace las guías de este pedido. ¿Continuar?"/>
                     <field name="state" widget="statusbar" statusbar_visible="new,done"/>
                 </header>
                 <sheet>
@@ -68,6 +73,8 @@
                             <field name="sale_order_id"/>
                             <field name="packages_sent_date" invisible="not packages_sent_date"/>
                             <field name="accepted_date" invisible="not accepted_date"/>
+                            <field name="documents_date" invisible="not documents_date"/>
+                            <field name="label_documents" invisible="not documents_date"/>
                             <field name="labels_date" invisible="not labels_date"/>
                             <field name="last_sync_date"/>
                         </group>

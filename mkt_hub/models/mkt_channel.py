@@ -100,8 +100,17 @@ class MktChannel(models.Model):
         """Send the parcels (``order.package_ids``) to the marketplace; raise on failure."""
         raise UserError(self.env._("El marketplace %s no recibe datos de paquetes.", self.backend))
 
-    def _adapter_fetch_labels(self, order):
-        """Return the shipping labels of ``order`` as [(filename, bytes, mimetype)]."""
+    def _adapter_fetch_documents(self, order):
+        """Return the documents the marketplace has for ``order`` as
+        [{"code", "name", "label"}]."""
+        raise UserError(self.env._("El marketplace %s no informa documentos.", self.backend))
+
+    def _adapter_label_codes(self):
+        """Document codes that are shipping labels."""
+        return ()
+
+    def _adapter_fetch_labels(self, order, documents):
+        """Download the label ``documents`` of ``order`` as [(filename, bytes, mimetype)]."""
         raise UserError(self.env._("El marketplace %s no entrega guías.", self.backend))
 
     def _adapter_accept_order(self, order):

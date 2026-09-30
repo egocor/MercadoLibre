@@ -70,7 +70,8 @@
         <field name="name">mkt.offer.import.list</field>
         <field name="model">mkt.offer.import</field>
         <field name="arch" type="xml">
-            <list create="false" decoration-danger="state == 'error'" decoration-info="state == 'sent'">
+            <list create="false" decoration-danger="state == 'error'" decoration-info="state == 'sent'"
+                  decoration-warning="state == 'to_report'">
                 <field name="date"/>
                 <field name="channel_id"/>
                 <field name="name"/>
@@ -83,6 +84,7 @@
                 <field name="state" widget="badge"
                        decoration-success="state == 'done'"
                        decoration-info="state == 'sent'"
+                       decoration-warning="state == 'to_report'"
                        decoration-danger="state == 'error'"/>
             </list>
         </field>
@@ -97,6 +99,9 @@
                     <button name="action_check_status" type="object" string="Revisar estatus" class="btn-primary"
                             invisible="state != 'sent'"
                             confirm="Se consultará el estatus en el marketplace. ¿Continuar?"/>
+                    <button name="action_fetch_error_report" type="object" string="Consultar reporte de errores"
+                            class="btn-primary" invisible="state != 'to_report'"
+                            confirm="Se descargará el reporte de errores del marketplace. ¿Continuar?"/>
                     <field name="state" widget="statusbar"/>
                 </header>
                 <sheet>
@@ -178,6 +183,9 @@
                         <button name="action_check_offer_imports" type="object" string="Revisar estatus de envíos"
                                 class="btn-secondary"
                                 confirm="Se consultará en el marketplace el estatus de los envíos pendientes. ¿Continuar?"/>
+                        <button name="action_fetch_offer_reports" type="object" string="Consultar reportes de errores"
+                                class="btn-secondary"
+                                confirm="Se descargará del marketplace el reporte de errores de los envíos que lo tienen. ¿Continuar?"/>
                         <button name="action_reconcile_offers" type="object" string="Conciliar ofertas"
                                 class="btn-secondary"
                                 confirm="Se consultarán todas las ofertas publicadas en el marketplace. ¿Continuar?"/>
@@ -190,7 +198,6 @@
                         </group>
                         <group string="Existencia y envío">
                             <field name="offer_stock_reserve"/>
-                            <field name="offer_send_zero_qty"/>
                             <field name="offer_leadtime"/>
                             <field name="auto_offers"/>
                         </group>

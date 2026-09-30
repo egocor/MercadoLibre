@@ -1,7 +1,6 @@
 import csv
 import io
 import logging
-import math
 import mimetypes
 import time
 import zipfile
@@ -24,7 +23,9 @@ LIVERPOOL_URLS = {
 # Liverpool answers 406 to "Accept: application/json" on these endpoints.
 ACCEPT_PRIVATE_V1 = "application/vnd.private.api.v1+json"
 PAGE_SIZE = 100  # maximum allowed by EUREM-11
-LABEL_DOCUMENT_CODE = "Guia"  # "Etiqueta de Envío" in EUREM-72
+# EUREM-73 label codes: "Etiqueta de Envío", "Etiqueta Click and Collect"
+# and "Etiqueta Plan". EUREM-72 tells which ones an order has.
+LABEL_DOCUMENT_CODES = ("Guia", "LABEL_CC", "LABEL_PLAN")
 
 # Softline parcel limits from the orders manual (EUREM-31).
 PACKAGE_LIMITS = {"weight": 35, "height": 100, "length": 120, "width": 100}
@@ -34,6 +35,7 @@ PACKAGE_LIMITS = {"weight": 35, "height": 100, "length": 120, "width": 100}
 OFFER_FORBIDDEN_CHARS = set("@ \n\r,.;'\"^|°¬-")
 OFFER_RATE_LIMIT = (6000, 15)  # lines every 15 minutes
 OFFER_PAGE_SIZE = 100
+# Column order of the manual's CSV example.
 OFFER_COLUMNS = {
     "sku": "sku",
     "product_ref": "product-id",
@@ -47,9 +49,12 @@ OFFER_COLUMNS = {
     "width": "width",
     "weight": "weight",
 }
+OFFER_WHOLE_KEYS = ("price", "min_price", "max_price", "quantity", "leadtime",
+                    "height", "length", "width", "weight")
 OFFER_STATE_NEW = "11"
-OFFER_DONE_STATUSES = {"SUCCESS", "COMPLETE", "COMPLETED", "FAILED", "CANCELLED", "ERROR"}
-OFFER_OK_STATUSES = {"SUCCESS", "COMPLETE", "COMPLETED"}
+# The only EUOFER-02 status the manual shows. Anything else is kept as
+# "sent" with the status on screen: nothing is assumed about it.
+OFFER_STATUS_DONE = "SUCCESS"
 
 # States in which the seller still has something to do with the order.
 IMPORTABLE_STATES = {"WAITING_ACCEPTANCE", "SHIPPING", "SHIPPED", "TO_COLLECT", "RECEIVED"}
@@ -76,10 +81,10 @@ class MktChannel(models.Model):
     lv_api_key = fields.Char(string="API Key", groups="base.group_system", copy=False)
     lv_shop_id = fields.Char(string="Id de tienda (shop_id)")
     lv_offer_format = fields.Selection(
-        [("xml", "XML"), ("csv", "CSV")],
+        [("csv", "CSV"), ("xml", "XML")],
         string="Formato del archivo de ofertas",
-        default="xml",
-        help="El manual de ofertas acepta los dos.",
+        default="csv",
+        help="El manual de ofertas acepta los dos; el plan de trabajo entregado a Liverpool dice CSV.",
     )
 
     @api.depends("lv_environment")
@@ -165,15 +170,23 @@ class MktChannel(models.Model):
             raise UserError(self.env._("Liverpool no devolvió el pedido %s.", commercial_id))
         return orders[0]
 
-    def _lv_package_fields(self, order):
-        """EUREM-31 body: whole numbers only, one value per parcel joined by
-        "|", and the declared value is the total of the order."""
+    def _lv_package_values(self, order):
+        """Parcel measures for EUREM-31. The manual: "deben ser forzosamente
+        números enteros sin decimales", one value per parcel."""
         packages = order.package_ids.sorted("sequence")
+        not_whole = [
+            f"{p.product_id.display_name or p.sequence}: {p.weight} kg"
+            for p in packages if p.weight != int(p.weight)
+        ]
+        if not_whole:
+            raise UserError(self.env._(
+                "Liverpool solo acepta el peso en kilos enteros (sin decimales). Corrige: %s", ", ".join(not_whole)
+            ))
         values = {
             "length": [p.length for p in packages],
             "height": [p.height for p in packages],
             "width": [p.width for p in packages],
-            "weight": [max(1, math.ceil(p.weight)) for p in packages],
+            "weight": [int(p.weight) for p in packages],
         }
         too_big = [
             f"{code} {value} (máx. {PACKAGE_LIMITS[code]})"
@@ -183,9 +196,20 @@ class MktChannel(models.Model):
         ]
         if too_big:
             raise UserError(self.env._("Paquete fuera de los límites de Liverpool: %s", ", ".join(too_big)))
+        return values
+
+    def _lv_package_fields(self, values, raw):
+        """EUREM-31 body. The manual: values joined by "|" per parcel, and the
+        declared value is "el monto general del precio de todos los SKUs",
+        taken from the order as Liverpool has it (EUREM-11)."""
+        declared = sum(line.get("price") or 0 for line in raw.get("order_lines") or [])
+        if declared != int(declared) or declared <= 0:
+            raise UserError(self.env._(
+                "El valor declarado (%s) no es un número entero; Liverpool solo acepta enteros.", declared
+            ))
         fields_ = [
-            {"code": "mkp-numberof-trackid", "value": str(len(packages))},
-            {"code": "declared-value", "value": str(max(1, math.ceil(order.amount_total)))},
+            {"code": "mkp-numberof-trackid", "value": str(len(values["weight"]))},
+            {"code": "declared-value", "value": str(int(declared))},
         ]
         fields_ += [{"code": code, "value": "|".join(str(v) for v in row)} for code, row in values.items()]
         return {"order_additional_fields": fields_}
@@ -195,12 +219,13 @@ class MktChannel(models.Model):
         asks to check the state with EUREM-11 right before."""
         if self.backend != "liverpool":
             return super()._adapter_send_packages(order)
-        body = self._lv_package_fields(order)  # validate before any call
+        values = self._lv_package_values(order)  # validate before any call
         raw = self._lv_get_order(order.external_id)
         if raw.get("order_state") != "WAITING_ACCEPTANCE":
             raise UserError(
                 self.env._("En Liverpool el pedido ya está en %s; no se enviaron los paquetes.", raw.get("order_state"))
             )
+        body = self._lv_package_fields(values, raw)
         response = self._lv_request(
             "PUT",
             f"ordermanagement/orders/{order.external_id}/additional_fields",
@@ -214,11 +239,11 @@ class MktChannel(models.Model):
             )
         return True
 
-    def _adapter_fetch_labels(self, order):
-        """EUREM-72 tells whether the labels exist yet; only then EUREM-73
-        downloads them (one file as is, several as a ZIP)."""
+    def _adapter_fetch_documents(self, order):
+        """EUREM-72: the documents of the order. The manual: take the "code"
+        of the document from here and download it with EUREM-73."""
         if self.backend != "liverpool":
-            return super()._adapter_fetch_labels(order)
+            return super()._adapter_fetch_documents(order)
         data = self._lv_json(
             self._lv_request(
                 "GET",
@@ -227,30 +252,48 @@ class MktChannel(models.Model):
                 accept="*/*",
             )
         )
-        labels = [
-            doc for doc in data.get("documents") or []
-            if (doc.get("documentType") or {}).get("code") == LABEL_DOCUMENT_CODE
+        return [
+            {
+                "code": (doc.get("documentType") or {}).get("code"),
+                "name": doc.get("fileName"),
+                "label": (doc.get("documentType") or {}).get("label"),
+            }
+            for doc in data.get("documents") or []
         ]
-        if not labels:
-            raise UserError(self.env._("Liverpool todavía no genera las guías de este pedido. Intenta más tarde."))
-        response = self._lv_request(
-            "GET",
-            "documentmanagement/documents/entities/ORDER/download",
-            "EUREM-73 descarga de guías",
-            params={"order_ids": order.external_id, "document_codes": LABEL_DOCUMENT_CODE},
-            accept="*/*",
-        )
-        if not response.ok:
-            raise UserError(
-                self.env._("Liverpool devolvió %(code)s: %(body)s", code=response.status_code, body=response.text[:500])
+
+    def _adapter_label_codes(self):
+        if self.backend != "liverpool":
+            return super()._adapter_label_codes()
+        return LABEL_DOCUMENT_CODES
+
+    def _adapter_fetch_labels(self, order, documents):
+        """EUREM-73, one call per label code EUREM-72 listed (the manual
+        shows one code per call). One document comes back as is; several
+        come in a ZIP."""
+        if self.backend != "liverpool":
+            return super()._adapter_fetch_labels(order, documents)
+        result = []
+        for code in sorted({doc["code"] for doc in documents}):
+            response = self._lv_request(
+                "GET",
+                "documentmanagement/documents/entities/ORDER/download",
+                "EUREM-73 descarga de guías",
+                params={"order_ids": order.external_id, "document_codes": code},
+                accept="*/*",
             )
-        content = response.content
-        if content[:4] == b"PK\x03\x04":
-            with zipfile.ZipFile(io.BytesIO(content)) as archive:
-                files = [(n, archive.read(n)) for n in archive.namelist() if not n.endswith("/")]
-        else:
-            files = [(labels[0].get("fileName") or f"guia-{order.external_id}.zpl", content)]
-        return [(name, data_, self._lv_mimetype(name)) for name, data_ in files]
+            if not response.ok:
+                raise UserError(self.env._(
+                    "Liverpool devolvió %(code)s: %(body)s", code=response.status_code, body=response.text[:500]
+                ))
+            content = response.content
+            if content[:4] == b"PK\x03\x04":
+                with zipfile.ZipFile(io.BytesIO(content)) as archive:
+                    files = [(n, archive.read(n)) for n in archive.namelist() if not n.endswith("/")]
+            else:
+                name = next((d["name"] for d in documents if d["code"] == code and d.get("name")), None)
+                files = [(name or f"{code}-{order.external_id}.zpl", content)]
+            result += [(name, data_, self._lv_mimetype(name)) for name, data_ in files]
+        return result
 
     @staticmethod
     def _lv_mimetype(name):
@@ -394,6 +437,15 @@ class MktChannel(models.Model):
                                            field=OFFER_COLUMNS[key], chars=shown))
         if not 0 < (values.get("leadtime") or 0) < 30:
             problems.append(self.env._("Días para enviar debe ser de 1 a 29."))
+        # The manual forbids the dot in every field, and asks for whole
+        # numbers in quantity, lead time and the package.
+        not_whole = [
+            f"{OFFER_COLUMNS[key]} {values[key]}"
+            for key in OFFER_WHOLE_KEYS
+            if values.get(key) and values[key] != int(values[key])
+        ]
+        if not_whole:
+            problems.append(self.env._("Liverpool solo acepta números enteros: %s", ", ".join(not_whole)))
         if operation == "create":
             too_big = [
                 f"{key} {values[key]} (máx. {limit})"
@@ -409,23 +461,32 @@ class MktChannel(models.Model):
         only the ones that change. Values are whole numbers."""
         if self.backend != "liverpool":
             return super()._adapter_offer_file(operation, keys, rows)
+        # Same column order as the manual's CSV example: identifiers, price,
+        # quantity, state, update-delete, lead time, max/min price, package.
+        order = ["sku", "product_ref", "product-id-type", "price", "quantity", "state", "update-delete",
+                 "leadtime", "max_price", "min_price", "height", "length", "width", "weight"]
         lines = []
         for row in rows:
-            line = {"sku": row["sku"]}
-            if "product_ref" in keys:
-                line["product-id"] = row["product_ref"]
-                line["product-id-type"] = "SKU"
-            for key in keys:
-                if key not in ("sku", "product_ref"):
-                    line[OFFER_COLUMNS[key]] = str(int(row[key]))
-            line["state"] = OFFER_STATE_NEW
-            line["update-delete"] = operation
+            line = {}
+            for key in order:
+                if key == "product-id-type":
+                    if "product_ref" in keys:
+                        line[key] = "SKU"
+                elif key == "state":
+                    line[key] = OFFER_STATE_NEW
+                elif key == "update-delete":
+                    line[key] = operation
+                elif key in keys:
+                    value = row[key]
+                    line[OFFER_COLUMNS[key]] = value if key in ("sku", "product_ref") else str(int(value))
             lines.append(line)
         stamp = fields.Datetime.now().strftime("%Y%m%d%H%M%S")
-        filename = f"ofertas-{operation}-{stamp}.{self.lv_offer_format or 'xml'}"
-        if self.lv_offer_format == "csv":
+        filename = f"ofertas-{operation}-{stamp}.{self.lv_offer_format or 'csv'}"
+        if (self.lv_offer_format or "csv") == "csv":
+            # Plain comma separated, as in the manual's example; no quotes
+            # (the double quote is a forbidden character).
             buffer = io.StringIO()
-            writer = csv.DictWriter(buffer, fieldnames=list(lines[0]), quoting=csv.QUOTE_ALL, lineterminator="\n")
+            writer = csv.DictWriter(buffer, fieldnames=list(lines[0]), quoting=csv.QUOTE_MINIMAL, lineterminator="\n")
             writer.writeheader()
             writer.writerows(lines)
             return filename, buffer.getvalue().encode("utf-8"), "text/csv"
@@ -469,10 +530,9 @@ class MktChannel(models.Model):
                 params={"shop_ids": self.lv_shop_id},
             )
         )
-        status = (data.get("status") or data.get("import_status") or "").upper()
+        status = data.get("status") or ""
         return {
-            "finished": status in OFFER_DONE_STATUSES,
-            "ok": status in OFFER_OK_STATUSES,
+            "finished": status == OFFER_STATUS_DONE,
             "status": status,
             "has_error_report": bool(data.get("has_error_report")),
             "lines_read": data.get("lines_read"),
@@ -544,7 +604,7 @@ class MktChannel(models.Model):
                 # The file's "price" comes back as discount.origin_price.
                 "price": origin if origin is not None else offer.get("price"),
                 "quantity": offer.get("quantity"),
-                "active": bool(offer.get("active")) and offer.get("state_code") != "INACTIVE",
+                "active": bool(offer.get("active")),
                 "message": ", ".join(filter(None, [offer.get("state_code"), *reasons])),
             })
         return result

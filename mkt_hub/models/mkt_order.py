@@ -48,6 +48,9 @@ class MktOrder(models.Model):
     last_sync_date = fields.Datetime(string="Última actualización", readonly=True)
     accepted_date = fields.Datetime(string="Aceptado el", readonly=True, copy=False)
     labels_date = fields.Datetime(string="Guías descargadas el", readonly=True, copy=False)
+    documents_json = fields.Text(readonly=True, copy=False)
+    documents_date = fields.Datetime(string="Documentos consultados el", readonly=True, copy=False)
+    label_documents = fields.Char(string="Guías disponibles", compute="_compute_label_documents")
     label_attachment_ids = fields.Many2many(
         "ir.attachment",
         "mkt_order_label_attachment_rel",
@@ -181,13 +184,40 @@ class MktOrder(models.Model):
     # ------------------------------------------------------------------
     # Shipping labels
     # ------------------------------------------------------------------
-    def action_fetch_labels(self):
-        """Download the shipping labels the marketplace generated after the
-        acceptance and attach them to the order and to its delivery."""
+    @api.depends("documents_json", "channel_id")
+    def _compute_label_documents(self):
+        for order in self:
+            order.label_documents = ", ".join(
+                f"{doc['code']} {doc.get('name') or ''}".strip() for doc in order._label_documents()
+            ) or False
+
+    def _label_documents(self):
+        self.ensure_one()
+        codes = self.channel_id._adapter_label_codes()
+        return [doc for doc in json.loads(self.documents_json or "[]") if doc.get("code") in codes]
+
+    def action_fetch_documents(self):
+        """Ask the marketplace which documents the order has (the labels are
+        generated after the acceptance). Only reads."""
         self.ensure_one()
         if not self.accepted_date:
             raise UserError(self.env._("Las guías se generan después de aceptar el pedido."))
-        files = self.channel_id._adapter_fetch_labels(self)
+        documents = self.channel_id._adapter_fetch_documents(self)
+        self.write({"documents_json": json.dumps(documents), "documents_date": fields.Datetime.now()})
+        if not self._label_documents():
+            self.message = self.env._("El marketplace todavía no genera las guías de este pedido. Consulta más tarde.")
+        else:
+            self.message = False
+        return True
+
+    def action_fetch_labels(self):
+        """Download the labels found by "Consultar documentos" and attach them
+        to the order and to its delivery."""
+        self.ensure_one()
+        documents = self._label_documents()
+        if not documents:
+            raise UserError(self.env._("Primero consulta los documentos; todavía no hay guías."))
+        files = self.channel_id._adapter_fetch_labels(self, documents)
         pickings = self.sale_order_id.picking_ids.filtered(lambda p: p.picking_type_code == "outgoing")
         Attachment = self.env["ir.attachment"]
         # A new download replaces the previous one, also on the delivery.
