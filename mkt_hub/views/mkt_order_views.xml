@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_mkt_order_list" model="ir.ui.view">
+        <field name="name">mkt.order.list</field>
+        <field name="model">mkt.order</field>
+        <field name="arch" type="xml">
+            <list create="0" decoration-danger="state == 'error'" decoration-muted="state == 'skipped'">
+                <field name="date_order"/>
+                <field name="name"/>
+                <field name="channel_id"/>
+                <field name="customer_name"/>
+                <field name="mkt_state"/>
+                <field name="amount_total" sum="Total"/>
+                <field name="sale_order_id"/>
+                <field name="state" widget="badge"
+                       decoration-success="state == 'done'" decoration-danger="state == 'error'"
+                       decoration-info="state == 'new'"/>
+                <field name="message" optional="show"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="view_mkt_order_form" model="ir.ui.view">
+        <field name="name">mkt.order.form</field>
+        <field name="model">mkt.order</field>
+        <field name="arch" type="xml">
+            <form create="0">
+                <header>
+                    <button name="action_retry" type="object" string="Reintentar" class="btn-primary"
+                            invisible="state not in ('new', 'error')"/>
+                    <field name="state" widget="statusbar" statusbar_visible="new,done"/>
+                </header>
+                <sheet>
+                    <div class="oe_title"><h1><field name="name" readonly="1"/></h1></div>
+                    <div class="alert alert-danger" role="alert" invisible="state != 'error'">
+                        <field name="message" readonly="1"/>
+                    </div>
+                    <group>
+                        <group>
+                            <field name="channel_id" readonly="1"/>
+                            <field name="external_id" readonly="1"/>
+                            <field name="mkt_state" readonly="1"/>
+                            <field name="date_order" readonly="1"/>
+                        </group>
+                        <group>
+                            <field name="customer_name" readonly="1"/>
+                            <field name="amount_total" readonly="1"/>
+                            <field name="sale_order_id"/>
+                            <field name="last_sync_date"/>
+                        </group>
+                    </group>
+                    <notebook>
+                        <page string="Datos recibidos" name="payload">
+                            <field name="payload" widget="ace" options="{'mode': 'js'}"/>
+                        </page>
+                    </notebook>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="view_mkt_order_search" model="ir.ui.view">
+        <field name="name">mkt.order.search</field>
+        <field name="model">mkt.order</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="name"/>
+                <field name="external_id"/>
+                <field name="customer_name"/>
+                <field name="channel_id"/>
+                <filter name="to_check" string="Requieren atención" domain="[('state', 'in', ('new', 'error'))]"/>
+                <filter name="error" string="Con error" domain="[('state', '=', 'error')]"/>
+                <filter name="done" string="Pedido creado" domain="[('state', '=', 'done')]"/>
+                <separator/>
+                <filter name="group_state" string="Estado" context="{'group_by': 'state'}"/>
+                <filter name="group_mkt_state" string="Estado en marketplace" context="{'group_by': 'mkt_state'}"/>
+                <filter name="group_channel" string="Canal" context="{'group_by': 'channel_id'}"/>
+            </search>
+        </field>
+    </record>
+
+    <record id="action_mkt_order" model="ir.actions.act_window">
+        <field name="name">Pedidos de marketplace</field>
+        <field name="res_model">mkt.order</field>
+        <field name="view_mode">list,form</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">Todavía no hay pedidos importados</p>
+            <p>Abre un canal y presiona "Importar pedidos".</p>
+        </field>
+    </record>
+
+    <record id="action_mkt_order_process" model="ir.actions.server">
+        <field name="name">Reintentar</field>
+        <field name="model_id" ref="model_mkt_order"/>
+        <field name="binding_model_id" ref="model_mkt_order"/>
+        <field name="binding_view_types">list</field>
+        <field name="state">code</field>
+        <field name="code">records.filtered(lambda o: o.state in ('new', 'error')).action_process()</field>
+    </record>
+</odoo>

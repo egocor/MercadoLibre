@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <menuitem id="menu_mkt_root" name="Marketplaces" sequence="45"
+              web_icon="mkt_hub,static/description/icon.png"
+              groups="group_mkt_user"/>
+    <menuitem id="menu_mkt_orders" name="Pedidos" parent="menu_mkt_root" sequence="10" action="action_mkt_order"/>
+    <menuitem id="menu_mkt_config" name="Configuración" parent="menu_mkt_root" sequence="90"/>
+    <menuitem id="menu_mkt_channels" name="Canales" parent="menu_mkt_config" sequence="10"
+              action="action_mkt_channel" groups="group_mkt_manager"/>
+    <menuitem id="menu_mkt_product_map" name="Ligado de SKU" parent="menu_mkt_config" sequence="20"
+              action="action_mkt_product_map"/>
+    <menuitem id="menu_mkt_log" name="Bitácora de APIs" parent="menu_mkt_config" sequence="30"
+              action="action_mkt_log"/>
+</odoo>

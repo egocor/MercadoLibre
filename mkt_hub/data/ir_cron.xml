@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo noupdate="1">
+    <record id="cron_mkt_import_orders" model="ir.cron">
+        <field name="name">Marketplaces: importar pedidos</field>
+        <field name="model_id" ref="model_mkt_channel"/>
+        <field name="state">code</field>
+        <field name="code">model._cron_import_orders()</field>
+        <field name="interval_number">15</field>
+        <field name="interval_type">minutes</field>
+        <field name="active" eval="False"/>
+    </record>
+</odoo>

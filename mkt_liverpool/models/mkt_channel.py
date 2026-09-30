@@ -1,0 +1,189 @@
+import logging
+import time
+
+import requests
+from dateutil import parser as dateparser
+
+from odoo import api, fields, models
+from odoo.exceptions import UserError
+
+_logger = logging.getLogger(__name__)
+
+LIVERPOOL_URLS = {
+    "qa": "https://qat-api.liverpool.com.mx/api",
+    # Liverpool hands over the production URL together with the production
+    # API key once the QA evidence is approved; it is captured by hand.
+    "prod": False,
+}
+# Liverpool answers 406 to "Accept: application/json" on these endpoints.
+ACCEPT_PRIVATE_V1 = "application/vnd.private.api.v1+json"
+PAGE_SIZE = 100  # maximum allowed by EUREM-11
+
+# States in which the seller still has something to do with the order.
+IMPORTABLE_STATES = {"WAITING_ACCEPTANCE", "SHIPPING", "SHIPPED", "TO_COLLECT", "RECEIVED"}
+
+
+class MktChannel(models.Model):
+    _inherit = "mkt.channel"
+
+    backend = fields.Selection(
+        selection_add=[("liverpool", "Liverpool")],
+        ondelete={"liverpool": "cascade"},
+    )
+    lv_environment = fields.Selection(
+        [("qa", "Pruebas (QA)"), ("prod", "Producción")],
+        string="Ambiente Liverpool",
+        default="qa",
+    )
+    lv_base_url = fields.Char(
+        string="URL de la API",
+        compute="_compute_lv_base_url",
+        store=True,
+        readonly=False,
+    )
+    lv_api_key = fields.Char(string="API Key", groups="base.group_system", copy=False)
+    lv_shop_id = fields.Char(string="Id de tienda (shop_id)")
+
+    @api.depends("lv_environment")
+    def _compute_lv_base_url(self):
+        for channel in self:
+            channel.lv_base_url = LIVERPOOL_URLS.get(channel.lv_environment or "qa")
+
+    # ------------------------------------------------------------------
+    # HTTP
+    # ------------------------------------------------------------------
+    def _lv_request(self, method, path, operation, params=None, accept=None, **kwargs):
+        self.ensure_one()
+        api_key = self.sudo().lv_api_key
+        if not api_key or not self.lv_shop_id or not self.lv_base_url:
+            raise UserError(self.env._("Captura la URL, la API Key y el id de tienda de Liverpool."))
+        url = f"{self.lv_base_url.rstrip('/')}/{path.lstrip('/')}"
+        headers = {"apikey": api_key}
+        if accept:
+            headers["Accept"] = accept
+        started = time.monotonic()
+        status, message = 0, False
+        try:
+            response = requests.request(method, url, params=params, headers=headers, timeout=60, **kwargs)
+            status = response.status_code
+            if not response.ok:
+                message = response.text[:2000]
+            return response
+        except requests.RequestException as e:
+            message = str(e)
+            raise UserError(self.env._("Liverpool no respondió: %s", e)) from e
+        finally:
+            self.env["mkt.log"]._record(
+                self,
+                operation=operation,
+                method=method,
+                url=requests.Request(method, url, params=params).prepare().url,
+                status_code=status,
+                ok=200 <= status < 300,
+                duration_ms=int((time.monotonic() - started) * 1000),
+                message=message,
+            )
+
+    def _lv_json(self, response):
+        if not response.ok:
+            raise UserError(
+                self.env._("Liverpool devolvió %(code)s: %(body)s", code=response.status_code, body=response.text[:500])
+            )
+        return response.json()
+
+    @staticmethod
+    def _lv_date(value):
+        return value.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    # ------------------------------------------------------------------
+    # Adapter
+    # ------------------------------------------------------------------
+    def _adapter_test_connection(self):
+        if self.backend != "liverpool":
+            return super()._adapter_test_connection()
+        data = self._lv_json(
+            self._lv_request(
+                "GET",
+                "ordermanagement/orders",
+                "EUREM-11 prueba de conexión",
+                params={"shop_id": self.lv_shop_id, "max": 1},
+                accept=ACCEPT_PRIVATE_V1,
+            )
+        )
+        return self.env._("Conexión correcta. La tienda tiene %s pedidos.", data.get("total_count", 0))
+
+    def _adapter_fetch_orders(self, date_from, date_to):
+        if self.backend != "liverpool":
+            return super()._adapter_fetch_orders(date_from, date_to)
+        orders, offset = [], 0
+        while True:
+            data = self._lv_json(
+                self._lv_request(
+                    "GET",
+                    "ordermanagement/orders",
+                    "EUREM-11 consulta de pedidos",
+                    params={
+                        "shop_id": self.lv_shop_id,
+                        "start_update_date": self._lv_date(date_from),
+                        "end_update_date": self._lv_date(date_to),
+                        "max": PAGE_SIZE,
+                        "offset": offset,
+                    },
+                    accept=ACCEPT_PRIVATE_V1,
+                )
+            )
+            page = data.get("orders") or []
+            orders.extend(page)
+            offset += len(page)
+            if not page or offset >= (data.get("total_count") or 0):
+                break
+        return orders
+
+    def _adapter_normalize_order(self, raw):
+        if self.backend != "liverpool":
+            return super()._adapter_normalize_order(raw)
+        customer = raw.get("customer") or {}
+        address = customer.get("shipping_address") or customer.get("billing_address") or {}
+        center = ((raw.get("fulfillment") or {}).get("center") or {}).get("code")
+        state = raw.get("order_state")
+
+        skip_reason = False
+        if center and center != "DEFAULT":
+            skip_reason = self.env._("Pedido Fulfillment (%s): lo surte Liverpool.", center)
+        elif state not in IMPORTABLE_STATES:
+            skip_reason = self.env._("Estado %s: no requiere acción del vendedor.", state)
+
+        created = raw.get("created_date")
+        name_parts = [customer.get("firstname"), customer.get("lastname")]
+        return {
+            "external_id": raw["commercial_id"],
+            "name": f"Liverpool {raw['commercial_id']}",
+            "date": dateparser.isoparse(created).replace(tzinfo=None) if created else False,
+            "state": state,
+            "currency": raw.get("currency_iso_code") or "MXN",
+            "amount_total": raw.get("total_price") or raw.get("price") or 0.0,
+            "importable": not skip_reason,
+            "skip_reason": skip_reason,
+            "customer": {
+                "external_id": customer.get("customer_id"),
+                "name": " ".join(p for p in name_parts if p) or False,
+                "email": customer.get("email"),
+                "phone": address.get("phone"),
+                "street": address.get("street_1") or address.get("street"),
+                "street2": address.get("street_2"),
+                "zip": address.get("zip_code"),
+                "city": address.get("city"),
+                "state": address.get("state"),
+                "country_code": "MX" if address.get("country_iso_code") in (None, "MEX") else address.get("country"),
+            },
+            "lines": [
+                {
+                    "external_id": line.get("order_line_id"),
+                    "sku": line.get("offer_sku"),
+                    "name": line.get("product_title"),
+                    "quantity": line.get("quantity") or 0,
+                    "price_unit": line.get("price_unit") or 0.0,
+                }
+                for line in raw.get("order_lines") or []
+            ],
+        }

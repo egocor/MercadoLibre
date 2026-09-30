@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_mkt_log_list" model="ir.ui.view">
+        <field name="name">mkt.log.list</field>
+        <field name="model">mkt.log</field>
+        <field name="arch" type="xml">
+            <list create="0" edit="0" decoration-danger="not ok">
+                <field name="create_date" string="Fecha"/>
+                <field name="channel_id"/>
+                <field name="operation"/>
+                <field name="method"/>
+                <field name="status_code"/>
+                <field name="ok"/>
+                <field name="duration_ms" optional="show"/>
+                <field name="url" optional="hide"/>
+                <field name="message" optional="show"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="view_mkt_log_search" model="ir.ui.view">
+        <field name="name">mkt.log.search</field>
+        <field name="model">mkt.log</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="operation"/>
+                <field name="channel_id"/>
+                <filter name="failed" string="Con error" domain="[('ok', '=', False)]"/>
+                <filter name="this_month" string="Este mes"
+                        domain="[('create_date', '&gt;=', (context_today() + relativedelta(day=1)).strftime('%Y-%m-%d'))]"/>
+                <separator/>
+                <filter name="group_operation" string="Operación" context="{'group_by': 'operation'}"/>
+                <filter name="group_ok" string="Correcta" context="{'group_by': 'ok'}"/>
+            </search>
+        </field>
+    </record>
+
+    <record id="action_mkt_log" model="ir.actions.act_window">
+        <field name="name">Bitácora de APIs</field>
+        <field name="res_model">mkt.log</field>
+        <field name="view_mode">list</field>
+    </record>
+</odoo>

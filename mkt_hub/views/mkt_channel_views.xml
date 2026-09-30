@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_mkt_channel_list" model="ir.ui.view">
+        <field name="name">mkt.channel.list</field>
+        <field name="model">mkt.channel</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="sequence" widget="handle"/>
+                <field name="name"/>
+                <field name="backend"/>
+                <field name="company_id" groups="base.group_multi_company"/>
+                <field name="warehouse_id"/>
+                <field name="auto_import"/>
+                <field name="last_import_date"/>
+                <field name="order_new_count" string="Por procesar"/>
+                <field name="order_error_count" string="Con error" decoration-danger="order_error_count"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="view_mkt_channel_form" model="ir.ui.view">
+        <field name="name">mkt.channel.form</field>
+        <field name="model">mkt.channel</field>
+        <field name="arch" type="xml">
+            <form>
+                <header>
+                    <button name="action_import_orders" type="object" string="Importar pedidos" class="btn-primary"/>
+                    <button name="action_process_orders" type="object" string="Reprocesar pendientes"/>
+                    <button name="action_test_connection" type="object" string="Probar conexión"/>
+                </header>
+                <sheet>
+                    <div class="oe_button_box" name="button_box">
+                        <button name="action_view_orders" type="object" class="oe_stat_button" icon="fa-shopping-cart">
+                            <field name="order_done_count" widget="statinfo" string="Pedidos creados"/>
+                        </button>
+                        <button name="action_view_orders" type="object" class="oe_stat_button" icon="fa-exclamation-triangle"
+                                invisible="not order_error_count">
+                            <field name="order_error_count" widget="statinfo" string="Con error"/>
+                        </button>
+                    </div>
+                    <widget name="web_ribbon" title="Archivado" bg_color="text-bg-danger" invisible="active"/>
+                    <div class="oe_title">
+                        <label for="name"/>
+                        <h1><field name="name" placeholder="ej. Liverpool Ted Lapidus"/></h1>
+                    </div>
+                    <group>
+                        <group string="Marketplace">
+                            <field name="backend"/>
+                            <field name="active" invisible="1"/>
+                        </group>
+                        <group string="Dónde se registran las ventas">
+                            <field name="company_id" groups="base.group_multi_company"/>
+                            <field name="warehouse_id"/>
+                            <field name="team_id"/>
+                            <field name="user_id"/>
+                        </group>
+                    </group>
+                    <notebook>
+                        <page string="Conexión" name="connection"/>
+                        <page string="Pedidos" name="orders">
+                            <group>
+                                <group>
+                                    <field name="auto_import"/>
+                                    <field name="import_from"/>
+                                    <field name="last_import_date"/>
+                                </group>
+                                <group>
+                                    <field name="prices_include_tax"/>
+                                    <field name="partner_ref_prefix"/>
+                                </group>
+                            </group>
+                        </page>
+                    </notebook>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="action_mkt_channel" model="ir.actions.act_window">
+        <field name="name">Canales</field>
+        <field name="res_model">mkt.channel</field>
+        <field name="view_mode">list,form</field>
+    </record>
+</odoo>

@@ -1,0 +1,153 @@
+import logging
+from datetime import timedelta
+
+from odoo import api, fields, models
+from odoo.exceptions import UserError
+
+_logger = logging.getLogger(__name__)
+
+# Re-read this much time before the last import so orders updated while the
+# previous import was running are not missed. Upserts make re-reads harmless.
+IMPORT_OVERLAP = timedelta(minutes=10)
+
+
+class MktChannel(models.Model):
+    """One marketplace account. Adapters (mkt_liverpool, ...) add their
+    backend to the selection and implement the ``_adapter_*`` methods."""
+
+    _name = "mkt.channel"
+    _description = "Canal de marketplace"
+    _order = "sequence, id"
+    _check_company_auto = True
+
+    name = fields.Char(required=True)
+    active = fields.Boolean(default=True)
+    sequence = fields.Integer(default=10)
+    backend = fields.Selection([], string="Marketplace", required=True)
+    company_id = fields.Many2one(
+        "res.company", required=True, default=lambda self: self.env.company
+    )
+    warehouse_id = fields.Many2one(
+        "stock.warehouse",
+        string="Almacén",
+        required=True,
+        check_company=True,
+        domain="[('company_id', '=', company_id)]",
+    )
+    team_id = fields.Many2one("crm.team", string="Equipo de ventas", check_company=True)
+    user_id = fields.Many2one("res.users", string="Vendedor")
+    prices_include_tax = fields.Boolean(
+        string="Precios con IVA incluido",
+        default=True,
+        help="El marketplace manda precios al público (con IVA). "
+        "Odoo los guarda sin IVA para que el total cuadre.",
+    )
+    partner_ref_prefix = fields.Char(
+        string="Prefijo de cliente",
+        help="Se antepone al id de cliente del marketplace para identificarlo en Odoo.",
+    )
+
+    auto_import = fields.Boolean(
+        string="Importar pedidos automáticamente",
+        help="Lo usa la tarea programada 'Marketplaces: importar pedidos'.",
+    )
+    import_from = fields.Datetime(
+        string="Importar desde",
+        help="Fecha desde la que se piden pedidos en la primera importación.",
+        default=lambda self: fields.Datetime.now() - timedelta(days=3),
+    )
+    last_import_date = fields.Datetime(string="Última importación", readonly=True, copy=False)
+
+    order_ids = fields.One2many("mkt.order", "channel_id")
+    order_new_count = fields.Integer(compute="_compute_order_counts")
+    order_error_count = fields.Integer(compute="_compute_order_counts")
+    order_done_count = fields.Integer(compute="_compute_order_counts")
+
+    def _compute_order_counts(self):
+        groups = self.env["mkt.order"]._read_group(
+            [("channel_id", "in", self.ids)], ["channel_id", "state"], ["__count"]
+        )
+        counts = {(channel.id, state): count for channel, state, count in groups}
+        for channel in self:
+            channel.order_new_count = counts.get((channel.id, "new"), 0)
+            channel.order_error_count = counts.get((channel.id, "error"), 0)
+            channel.order_done_count = counts.get((channel.id, "done"), 0)
+
+    # ------------------------------------------------------------------
+    # Adapter contract
+    # ------------------------------------------------------------------
+    def _adapter_fetch_orders(self, date_from, date_to):
+        """Return the raw marketplace orders updated between both dates."""
+        raise UserError(self.env._("El marketplace %s no sabe importar pedidos.", self.backend))
+
+    def _adapter_normalize_order(self, raw):
+        """Translate a raw order into the hub format::
+
+            {
+                "external_id": str, "name": str, "date": datetime, "state": str,
+                "currency": "MXN", "amount_total": float,
+                "importable": bool,          # False: store it but never create a sale
+                "skip_reason": str | False,
+                "customer": {"external_id", "name", "email", "phone", "street",
+                             "street2", "zip", "city", "state", "country_code"},
+                "lines": [{"external_id", "sku", "name", "quantity", "price_unit"}],
+            }
+        """
+        raise UserError(self.env._("El marketplace %s no sabe leer pedidos.", self.backend))
+
+    def _adapter_test_connection(self):
+        raise UserError(self.env._("El marketplace %s no tiene prueba de conexión.", self.backend))
+
+    # ------------------------------------------------------------------
+    # Actions
+    # ------------------------------------------------------------------
+    def action_test_connection(self):
+        self.ensure_one()
+        message = self._adapter_test_connection()
+        return {
+            "type": "ir.actions.client",
+            "tag": "display_notification",
+            "params": {"title": self.name, "message": message, "type": "success"},
+        }
+
+    def action_import_orders(self):
+        for channel in self:
+            channel._import_orders()
+        return self.action_view_orders()
+
+    def action_process_orders(self):
+        self.order_ids.filtered(lambda o: o.state in ("new", "error")).action_process()
+        return self.action_view_orders()
+
+    def action_view_orders(self):
+        action = self.env["ir.actions.act_window"]._for_xml_id("mkt_hub.action_mkt_order")
+        action["domain"] = [("channel_id", "in", self.ids)]
+        action["context"] = {"default_channel_id": self[:1].id}
+        return action
+
+    def _import_orders(self):
+        self.ensure_one()
+        date_to = fields.Datetime.now()
+        if self.last_import_date:
+            date_from = self.last_import_date - IMPORT_OVERLAP
+        else:
+            date_from = self.import_from or date_to - timedelta(days=3)
+        raws = self._adapter_fetch_orders(date_from, date_to)
+        orders = self.env["mkt.order"]
+        for raw in raws:
+            orders |= self.env["mkt.order"]._upsert_from_raw(self, raw)
+        self.last_import_date = date_to
+        orders.filtered(lambda o: o.state == "new").action_process()
+        _logger.info("Canal %s: %s pedidos leídos (%s → %s)", self.name, len(raws), date_from, date_to)
+        return orders
+
+    @api.model
+    def _cron_import_orders(self):
+        for channel in self.search([("auto_import", "=", True)]):
+            try:
+                with self.env.cr.savepoint():
+                    channel._import_orders()
+            except Exception:
+                _logger.exception("Canal %s: falló la importación de pedidos", channel.name)
+            # Keep each channel's progress even if a later one fails.
+            self.env.cr.commit()

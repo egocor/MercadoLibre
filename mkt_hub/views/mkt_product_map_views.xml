@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_mkt_product_map_list" model="ir.ui.view">
+        <field name="name">mkt.product.map.list</field>
+        <field name="model">mkt.product.map</field>
+        <field name="arch" type="xml">
+            <list editable="bottom">
+                <field name="channel_id"/>
+                <field name="company_id" column_invisible="True"/>
+                <field name="external_sku"/>
+                <field name="marketplace_product_id"/>
+                <field name="product_id"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="view_mkt_product_map_search" model="ir.ui.view">
+        <field name="name">mkt.product.map.search</field>
+        <field name="model">mkt.product.map</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="external_sku"/>
+                <field name="marketplace_product_id"/>
+                <field name="product_id"/>
+                <field name="channel_id"/>
+            </search>
+        </field>
+    </record>
+
+    <record id="action_mkt_product_map" model="ir.actions.act_window">
+        <field name="name">Ligado de SKU</field>
+        <field name="res_model">mkt.product.map</field>
+        <field name="view_mode">list</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">Liga un SKU del marketplace con una variante de Odoo</p>
+            <p>Solo hace falta cuando el SKU del marketplace es distinto de la referencia interna del producto.</p>
+        </field>
+    </record>
+</odoo>

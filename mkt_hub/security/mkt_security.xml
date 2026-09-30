@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="res_groups_privilege_mkt" model="res.groups.privilege">
+        <field name="name">Marketplaces</field>
+        <field name="category_id" ref="base.module_category_sales"/>
+    </record>
+
+    <record id="group_mkt_user" model="res.groups">
+        <field name="name">Usuario</field>
+        <field name="privilege_id" ref="res_groups_privilege_mkt"/>
+        <field name="implied_ids" eval="[Command.link(ref('sales_team.group_sale_salesman'))]"/>
+    </record>
+
+    <record id="group_mkt_manager" model="res.groups">
+        <field name="name">Administrador</field>
+        <field name="privilege_id" ref="res_groups_privilege_mkt"/>
+        <field name="implied_ids" eval="[Command.link(ref('group_mkt_user'))]"/>
+        <field name="user_ids" eval="[Command.link(ref('base.user_root')), Command.link(ref('base.user_admin'))]"/>
+    </record>
+
+    <record id="rule_mkt_channel_company" model="ir.rule">
+        <field name="name">Canal marketplace: multi-compañía</field>
+        <field name="model_id" ref="model_mkt_channel"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+    <record id="rule_mkt_order_company" model="ir.rule">
+        <field name="name">Pedido marketplace: multi-compañía</field>
+        <field name="model_id" ref="model_mkt_order"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+</odoo>

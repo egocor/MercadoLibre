@@ -1,0 +1,9 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_mkt_channel_user,mkt.channel user,model_mkt_channel,group_mkt_user,1,0,0,0
+access_mkt_channel_manager,mkt.channel manager,model_mkt_channel,group_mkt_manager,1,1,1,1
+access_mkt_order_user,mkt.order user,model_mkt_order,group_mkt_user,1,1,0,0
+access_mkt_order_manager,mkt.order manager,model_mkt_order,group_mkt_manager,1,1,1,1
+access_mkt_product_map_user,mkt.product.map user,model_mkt_product_map,group_mkt_user,1,1,1,0
+access_mkt_product_map_manager,mkt.product.map manager,model_mkt_product_map,group_mkt_manager,1,1,1,1
+access_mkt_log_user,mkt.log user,model_mkt_log,group_mkt_user,1,0,0,0
+access_mkt_log_manager,mkt.log manager,model_mkt_log,group_mkt_manager,1,0,0,1
