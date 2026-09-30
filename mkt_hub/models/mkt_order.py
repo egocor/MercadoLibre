@@ -58,7 +58,7 @@ class MktOrder(models.Model):
         copy=False,
     )
     package_ids = fields.One2many("mkt.order.package", "order_id", string="Paquetes", copy=False)
-    package_count = fields.Integer(string="Guías", compute="_compute_package_count")
+    package_count = fields.Integer(string="Núm. de paquetes", compute="_compute_package_count")
     packages_sent_date = fields.Datetime(
         string="Paquetes enviados el",
         readonly=True,

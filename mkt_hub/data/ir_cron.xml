@@ -9,4 +9,13 @@
         <field name="interval_type">minutes</field>
         <field name="active" eval="False"/>
     </record>
+    <record id="cron_mkt_sync_offers" model="ir.cron">
+        <field name="name">Marketplaces: sincronizar ofertas</field>
+        <field name="model_id" ref="model_mkt_channel"/>
+        <field name="state">code</field>
+        <field name="code">model._cron_sync_offers()</field>
+        <field name="interval_number">15</field>
+        <field name="interval_type">minutes</field>
+        <field name="active" eval="False"/>
+    </record>
 </odoo>

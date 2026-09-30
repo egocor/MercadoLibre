@@ -1,0 +1,202 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Offers: the SKU links seen from the publishing side -->
+    <record id="view_mkt_offer_list" model="ir.ui.view">
+        <field name="name">mkt.product.map.offer.list</field>
+        <field name="model">mkt.product.map</field>
+        <field name="priority">20</field>
+        <field name="arch" type="xml">
+            <list editable="bottom" decoration-danger="offer_state == 'error'"
+                  decoration-info="offer_state == 'pending'" decoration-muted="not offer_active">
+                <field name="offer_active" widget="boolean_toggle"/>
+                <field name="channel_id" optional="hide"/>
+                <field name="company_id" column_invisible="True"/>
+                <field name="product_id"/>
+                <field name="external_sku"/>
+                <field name="marketplace_product_id"/>
+                <field name="offer_price"/>
+                <field name="sent_price" optional="show"/>
+                <field name="offer_qty"/>
+                <field name="sent_qty" optional="show"/>
+                <field name="offer_state" widget="badge"
+                       decoration-success="offer_state == 'published'"
+                       decoration-info="offer_state == 'pending'"
+                       decoration-danger="offer_state == 'error'"/>
+                <field name="offer_message" optional="show"/>
+                <field name="remote_message" optional="hide"/>
+                <field name="offer_import_error" column_invisible="True"/>
+                <button name="action_offer_retry" type="object" string="Reintentar" icon="fa-repeat"
+                        invisible="not offer_import_error"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="view_mkt_offer_search" model="ir.ui.view">
+        <field name="name">mkt.product.map.offer.search</field>
+        <field name="model">mkt.product.map</field>
+        <field name="priority">20</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="external_sku"/>
+                <field name="marketplace_product_id"/>
+                <field name="product_id"/>
+                <field name="channel_id"/>
+                <filter name="active_offers" string="A publicar" domain="[('offer_active', '=', True)]"/>
+                <filter name="with_problem" string="Con problema" domain="[('offer_state', '=', 'error')]"/>
+                <filter name="pending" string="En proceso" domain="[('offer_state', '=', 'pending')]"/>
+                <filter name="published" string="Publicadas" domain="[('offer_state', '=', 'published')]"/>
+                <filter name="no_ref" string="Sin id del marketplace" domain="[('marketplace_product_id', '=', False)]"/>
+                <group>
+                    <filter name="group_state" string="Estado" context="{'group_by': 'offer_state'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+
+    <record id="action_mkt_offer" model="ir.actions.act_window">
+        <field name="name">Ofertas</field>
+        <field name="res_model">mkt.product.map</field>
+        <field name="view_mode">list</field>
+        <field name="view_id" ref="view_mkt_offer_list"/>
+        <field name="search_view_id" ref="view_mkt_offer_search"/>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">Todavía no hay ofertas</p>
+            <p>En el canal, pestaña Ofertas, usa "Preparar ofertas" para crear una por cada variante vendible.</p>
+        </field>
+    </record>
+
+    <!-- Offer files sent -->
+    <record id="view_mkt_offer_import_list" model="ir.ui.view">
+        <field name="name">mkt.offer.import.list</field>
+        <field name="model">mkt.offer.import</field>
+        <field name="arch" type="xml">
+            <list create="false" decoration-danger="state == 'error'" decoration-info="state == 'sent'">
+                <field name="date"/>
+                <field name="channel_id"/>
+                <field name="name"/>
+                <field name="operation"/>
+                <field name="columns" optional="show"/>
+                <field name="line_count"/>
+                <field name="lines_in_success" optional="show"/>
+                <field name="lines_in_error" optional="show"/>
+                <field name="status" optional="show"/>
+                <field name="state" widget="badge"
+                       decoration-success="state == 'done'"
+                       decoration-info="state == 'sent'"
+                       decoration-danger="state == 'error'"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="view_mkt_offer_import_form" model="ir.ui.view">
+        <field name="name">mkt.offer.import.form</field>
+        <field name="model">mkt.offer.import</field>
+        <field name="arch" type="xml">
+            <form create="false">
+                <header>
+                    <button name="action_check_status" type="object" string="Revisar estatus" class="btn-primary"
+                            invisible="state != 'sent'"
+                            confirm="Se consultará el estatus en el marketplace. ¿Continuar?"/>
+                    <field name="state" widget="statusbar"/>
+                </header>
+                <sheet>
+                    <div class="oe_title">
+                        <h1><field name="name"/></h1>
+                    </div>
+                    <group>
+                        <group>
+                            <field name="channel_id"/>
+                            <field name="company_id" groups="base.group_multi_company"/>
+                            <field name="date"/>
+                            <field name="operation"/>
+                            <field name="columns"/>
+                            <field name="file" filename="file_name"/>
+                            <field name="file_name" invisible="1"/>
+                        </group>
+                        <group>
+                            <field name="status"/>
+                            <field name="check_date"/>
+                            <field name="line_count"/>
+                            <field name="lines_read"/>
+                            <field name="lines_in_success"/>
+                            <field name="lines_in_error"/>
+                            <field name="offer_inserted"/>
+                            <field name="offer_updated"/>
+                        </group>
+                    </group>
+                    <notebook>
+                        <page string="Ofertas" name="offers">
+                            <field name="offer_ids">
+                                <list>
+                                    <field name="external_sku"/>
+                                    <field name="product_id"/>
+                                    <field name="offer_state"/>
+                                    <field name="offer_message"/>
+                                </list>
+                            </field>
+                        </page>
+                        <page string="Reporte de errores" name="errors" invisible="not error_report">
+                            <field name="error_report"/>
+                        </page>
+                    </notebook>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="action_mkt_offer_import" model="ir.actions.act_window">
+        <field name="name">Envíos de ofertas</field>
+        <field name="res_model">mkt.offer.import</field>
+        <field name="view_mode">list,form</field>
+    </record>
+
+    <!-- Channel: offer rules and buttons -->
+    <record id="view_mkt_channel_form_offers" model="ir.ui.view">
+        <field name="name">mkt.channel.form.offers</field>
+        <field name="model">mkt.channel</field>
+        <field name="inherit_id" ref="view_mkt_channel_form"/>
+        <field name="arch" type="xml">
+            <div name="button_box" position="inside">
+                <button name="action_view_offers" type="object" class="oe_stat_button" icon="fa-tags"
+                        string="Ofertas"/>
+                <button name="action_view_offer_imports" type="object" class="oe_stat_button" icon="fa-upload">
+                    <field name="offer_import_count" widget="statinfo" string="Envíos"/>
+                </button>
+            </div>
+            <page name="orders" position="after">
+                <page string="Ofertas" name="offers">
+                    <div class="d-flex flex-wrap gap-2 mb-3">
+                        <button name="action_prepare_offers" type="object" string="Preparar ofertas"
+                                class="btn-secondary"
+                                help="Crea una oferta sin publicar por cada variante vendible. No llama al marketplace."/>
+                        <button name="action_review_offers" type="object" string="Revisar ofertas"
+                                class="btn-secondary"
+                                help="Cuenta qué se mandaría y marca los problemas. No llama al marketplace."/>
+                        <button name="action_push_offers" type="object" string="Enviar cambios de ofertas"
+                                class="btn-primary"
+                                confirm="Se enviará un archivo al marketplace con las ofertas nuevas y los cambios. ¿Continuar?"/>
+                        <button name="action_check_offer_imports" type="object" string="Revisar estatus de envíos"
+                                class="btn-secondary"
+                                confirm="Se consultará en el marketplace el estatus de los envíos pendientes. ¿Continuar?"/>
+                        <button name="action_reconcile_offers" type="object" string="Conciliar ofertas"
+                                class="btn-secondary"
+                                confirm="Se consultarán todas las ofertas publicadas en el marketplace. ¿Continuar?"/>
+                    </div>
+                    <group>
+                        <group string="Precio">
+                            <field name="offer_pricelist_id"/>
+                            <field name="offer_min_price_pct"/>
+                            <field name="offer_max_price_pct"/>
+                        </group>
+                        <group string="Existencia y envío">
+                            <field name="offer_stock_reserve"/>
+                            <field name="offer_send_zero_qty"/>
+                            <field name="offer_leadtime"/>
+                            <field name="auto_offers"/>
+                        </group>
+                    </group>
+                </page>
+            </page>
+        </field>
+    </record>
+</odoo>

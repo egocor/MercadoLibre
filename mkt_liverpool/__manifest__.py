@@ -1,6 +1,6 @@
 {
     "name": "Marketplace Hub - Liverpool",
-    "version": "19.0.0.4.0",
+    "version": "19.0.0.5.0",
     "summary": "Conector de Liverpool Marketplace (Entrada Única) para el hub",
     "description": """
 Adaptador de Liverpool para el Marketplace Hub.
@@ -9,6 +9,8 @@ Adaptador de Liverpool para el Marketplace Hub.
 * Datos de paquetes: medidas, peso y número de guías (EUREM-31)
 * Aceptación de pedidos (EUREM-21)
 * Descarga de guías (EUREM-72 y EUREM-73)
+* Ofertas: carga (EUOFER-01), estatus (EUOFER-02), errores (EUOFER-03)
+  y conciliación (EUOFER-21)
 """,
     "author": "Egocor",
     "license": "LGPL-3",

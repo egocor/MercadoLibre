@@ -1,3 +1,4 @@
+import csv
 import io
 import logging
 import math
@@ -7,6 +8,7 @@ import zipfile
 
 import requests
 from dateutil import parser as dateparser
+from lxml import etree
 
 from odoo import api, fields, models
 from odoo.exceptions import UserError
@@ -26,6 +28,28 @@ LABEL_DOCUMENT_CODE = "Guia"  # "Etiqueta de Envío" in EUREM-72
 
 # Softline parcel limits from the orders manual (EUREM-31).
 PACKAGE_LIMITS = {"weight": 35, "height": 100, "length": 120, "width": 100}
+
+# Offers manual (AO V2.0): characters refused in the fields, rate limit and
+# how the hub keys map to the columns of the import file.
+OFFER_FORBIDDEN_CHARS = set("@ \n\r,.;'\"^|°¬-")
+OFFER_RATE_LIMIT = (6000, 15)  # lines every 15 minutes
+OFFER_PAGE_SIZE = 100
+OFFER_COLUMNS = {
+    "sku": "sku",
+    "product_ref": "product-id",
+    "price": "price",
+    "quantity": "quantity",
+    "leadtime": "leadtime-2",
+    "max_price": "max-price",
+    "min_price": "min-price",
+    "height": "height",
+    "length": "length",
+    "width": "width",
+    "weight": "weight",
+}
+OFFER_STATE_NEW = "11"
+OFFER_DONE_STATUSES = {"SUCCESS", "COMPLETE", "COMPLETED", "FAILED", "CANCELLED", "ERROR"}
+OFFER_OK_STATUSES = {"SUCCESS", "COMPLETE", "COMPLETED"}
 
 # States in which the seller still has something to do with the order.
 IMPORTABLE_STATES = {"WAITING_ACCEPTANCE", "SHIPPING", "SHIPPED", "TO_COLLECT", "RECEIVED"}
@@ -51,6 +75,12 @@ class MktChannel(models.Model):
     )
     lv_api_key = fields.Char(string="API Key", groups="base.group_system", copy=False)
     lv_shop_id = fields.Char(string="Id de tienda (shop_id)")
+    lv_offer_format = fields.Selection(
+        [("xml", "XML"), ("csv", "CSV")],
+        string="Formato del archivo de ofertas",
+        default="xml",
+        help="El manual de ofertas acepta los dos.",
+    )
 
     @api.depends("lv_environment")
     def _compute_lv_base_url(self):
@@ -338,3 +368,183 @@ class MktChannel(models.Model):
                 for line in raw.get("order_lines") or []
             ],
         }
+
+    # ------------------------------------------------------------------
+    # Offers (EUOFER-01, 02, 03 and 21)
+    # ------------------------------------------------------------------
+    def _adapter_offer_sku(self, code):
+        if self.backend != "liverpool":
+            return super()._adapter_offer_sku(code)
+        return "".join(ch for ch in (code or "") if ch not in OFFER_FORBIDDEN_CHARS)
+
+    def _adapter_offer_rate_limit(self):
+        if self.backend != "liverpool":
+            return super()._adapter_offer_rate_limit()
+        return OFFER_RATE_LIMIT
+
+    def _adapter_offer_check(self, values, operation):
+        problems = super()._adapter_offer_check(values, operation)
+        if self.backend != "liverpool":
+            return problems
+        for key in ("sku", "product_ref"):
+            bad = sorted({ch for ch in str(values.get(key) or "") if ch in OFFER_FORBIDDEN_CHARS})
+            if bad:
+                shown = ", ".join(repr(ch) for ch in bad)
+                problems.append(self.env._("%(field)s tiene caracteres que Liverpool no acepta: %(chars)s",
+                                           field=OFFER_COLUMNS[key], chars=shown))
+        if not 0 < (values.get("leadtime") or 0) < 30:
+            problems.append(self.env._("Días para enviar debe ser de 1 a 29."))
+        if operation == "create":
+            too_big = [
+                f"{key} {values[key]} (máx. {limit})"
+                for key, limit in PACKAGE_LIMITS.items()
+                if (values.get(key) or 0) > limit
+            ]
+            if too_big:
+                problems.append(self.env._("Medidas fuera de los límites de Liverpool: %s", ", ".join(too_big)))
+        return problems
+
+    def _adapter_offer_file(self, operation, keys, rows):
+        """Layout of the offers manual: the required fields plus, on updates,
+        only the ones that change. Values are whole numbers."""
+        if self.backend != "liverpool":
+            return super()._adapter_offer_file(operation, keys, rows)
+        lines = []
+        for row in rows:
+            line = {"sku": row["sku"]}
+            if "product_ref" in keys:
+                line["product-id"] = row["product_ref"]
+                line["product-id-type"] = "SKU"
+            for key in keys:
+                if key not in ("sku", "product_ref"):
+                    line[OFFER_COLUMNS[key]] = str(int(row[key]))
+            line["state"] = OFFER_STATE_NEW
+            line["update-delete"] = operation
+            lines.append(line)
+        stamp = fields.Datetime.now().strftime("%Y%m%d%H%M%S")
+        filename = f"ofertas-{operation}-{stamp}.{self.lv_offer_format or 'xml'}"
+        if self.lv_offer_format == "csv":
+            buffer = io.StringIO()
+            writer = csv.DictWriter(buffer, fieldnames=list(lines[0]), quoting=csv.QUOTE_ALL, lineterminator="\n")
+            writer.writeheader()
+            writer.writerows(lines)
+            return filename, buffer.getvalue().encode("utf-8"), "text/csv"
+        root = etree.Element("import")
+        offers = etree.SubElement(root, "offers")
+        for line in lines:
+            offer = etree.SubElement(offers, "offer")
+            for tag, value in line.items():
+                etree.SubElement(offer, tag).text = value.upper() if tag == "update-delete" else value
+        content = etree.tostring(root, xml_declaration=True, encoding="UTF-8", pretty_print=True)
+        return filename, content, "application/xml"
+
+    def _adapter_offer_push(self, filename, content, mimetype):
+        """EUOFER-01: multipart with the file and the shop id."""
+        if self.backend != "liverpool":
+            return super()._adapter_offer_push(filename, content, mimetype)
+        data = self._lv_json(
+            self._lv_request(
+                "POST",
+                "offermanagement/imports",
+                "EUOFER-01 importación de ofertas",
+                accept=ACCEPT_PRIVATE_V1,
+                files={"file": (filename, content, mimetype)},
+                data={"shopId": self.lv_shop_id},
+            )
+        )
+        import_id = data.get("importId") or data.get("import_id")
+        if not import_id:
+            raise UserError(self.env._("Liverpool no devolvió el id de importación: %s", data))
+        return str(import_id)
+
+    def _adapter_offer_import_status(self, offer_import):
+        """EUOFER-02."""
+        if self.backend != "liverpool":
+            return super()._adapter_offer_import_status(offer_import)
+        data = self._lv_json(
+            self._lv_request(
+                "GET",
+                f"offermanagement/imports/{offer_import.name}",
+                "EUOFER-02 estatus de importación",
+                params={"shop_ids": self.lv_shop_id},
+            )
+        )
+        status = (data.get("status") or data.get("import_status") or "").upper()
+        return {
+            "finished": status in OFFER_DONE_STATUSES,
+            "ok": status in OFFER_OK_STATUSES,
+            "status": status,
+            "has_error_report": bool(data.get("has_error_report")),
+            "lines_read": data.get("lines_read"),
+            "lines_in_success": data.get("lines_in_success"),
+            "lines_in_error": data.get("lines_in_error"),
+            "offer_inserted": data.get("offer_inserted"),
+            "offer_updated": data.get("offer_updated"),
+        }
+
+    def _adapter_offer_import_errors(self, offer_import):
+        """EUOFER-03: the file sent back as CSV with the error in an extra
+        last column. Lines that cannot be read keep the whole report."""
+        if self.backend != "liverpool":
+            return super()._adapter_offer_import_errors(offer_import)
+        response = self._lv_request(
+            "GET",
+            f"offermanagement/pricing/imports/{offer_import.name}/error_report",
+            "EUOFER-03 reporte de errores",
+            params={"shop_ids": self.lv_shop_id},
+        )
+        if not response.ok:
+            raise UserError(
+                self.env._("Liverpool devolvió %(code)s: %(body)s", code=response.status_code, body=response.text[:500])
+            )
+        report = response.content.decode("utf-8-sig", errors="replace")
+        return self._lv_parse_offer_errors(report), report
+
+    @staticmethod
+    def _lv_parse_offer_errors(report):
+        rows = list(csv.reader(io.StringIO(report)))
+        if not rows or "sku" not in rows[0]:
+            return {}
+        header, sku_index = rows[0], rows[0].index("sku")
+        errors = {}
+        for row in rows[1:]:
+            if len(row) > len(header) and len(row) > sku_index:
+                errors[row[sku_index]] = row[-1] or "Error sin detalle"
+        return errors
+
+    def _adapter_fetch_offers(self):
+        """EUOFER-21, 100 per page."""
+        if self.backend != "liverpool":
+            return super()._adapter_fetch_offers()
+        offers, page = [], 0
+        while True:
+            data = self._lv_json(
+                self._lv_request(
+                    "GET",
+                    f"offermanagement/offers/shops/{self.lv_shop_id}",
+                    "EUOFER-21 consulta de ofertas",
+                    params={"max": OFFER_PAGE_SIZE, "page": page},
+                )
+            )
+            batch = data.get("offers") or []
+            seen = {o.get("offer_id") for o in offers}
+            if any(o.get("offer_id") in seen for o in batch):
+                break  # the page parameter was ignored: do not loop forever
+            offers.extend(batch)
+            if len(batch) < OFFER_PAGE_SIZE:
+                break
+            page += 1
+        result = []
+        for offer in offers:
+            reasons = offer.get("inactivity_reasons") or []
+            origin = (offer.get("discount") or {}).get("origin_price")
+            result.append({
+                "sku": offer.get("offer_sku"),
+                "product_ref": offer.get("product_sku"),
+                # The file's "price" comes back as discount.origin_price.
+                "price": origin if origin is not None else offer.get("price"),
+                "quantity": offer.get("quantity"),
+                "active": bool(offer.get("active")) and offer.get("state_code") != "INACTIVE",
+                "message": ", ".join(filter(None, [offer.get("state_code"), *reasons])),
+            })
+        return result

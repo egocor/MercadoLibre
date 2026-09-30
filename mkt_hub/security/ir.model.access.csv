@@ -9,3 +9,5 @@ access_mkt_log_user,mkt.log user,model_mkt_log,group_mkt_user,1,0,0,0
 access_mkt_log_manager,mkt.log manager,model_mkt_log,group_mkt_manager,1,0,0,1
 access_mkt_order_package_user,mkt.order.package user,model_mkt_order_package,group_mkt_user,1,1,1,1
 access_mkt_order_package_manager,mkt.order.package manager,model_mkt_order_package,group_mkt_manager,1,1,1,1
+access_mkt_offer_import_user,mkt.offer.import user,model_mkt_offer_import,group_mkt_user,1,1,0,0
+access_mkt_offer_import_manager,mkt.offer.import manager,model_mkt_offer_import,group_mkt_manager,1,1,1,1

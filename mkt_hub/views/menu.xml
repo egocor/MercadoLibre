@@ -4,6 +4,9 @@
               web_icon="mkt_hub,static/description/icon.png"
               groups="group_mkt_user"/>
     <menuitem id="menu_mkt_orders" name="Pedidos" parent="menu_mkt_root" sequence="10" action="action_mkt_order"/>
+    <menuitem id="menu_mkt_offers" name="Ofertas" parent="menu_mkt_root" sequence="20" action="action_mkt_offer"/>
+    <menuitem id="menu_mkt_offer_imports" name="Envíos de ofertas" parent="menu_mkt_root" sequence="30"
+              action="action_mkt_offer_import"/>
     <menuitem id="menu_mkt_config" name="Configuración" parent="menu_mkt_root" sequence="90"/>
     <menuitem id="menu_mkt_channels" name="Canales" parent="menu_mkt_config" sequence="10"
               action="action_mkt_channel" groups="group_mkt_manager"/>

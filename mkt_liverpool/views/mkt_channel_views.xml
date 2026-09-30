@@ -12,6 +12,7 @@
                         <field name="lv_base_url"/>
                         <field name="lv_shop_id"/>
                         <field name="lv_api_key" password="True" groups="base.group_system"/>
+                        <field name="lv_offer_format"/>
                     </group>
                 </group>
             </page>
