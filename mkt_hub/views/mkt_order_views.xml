@@ -40,6 +40,10 @@
                     <button name="action_accept" type="object" string="Aceptar pedido" class="btn-primary"
                             invisible="not to_accept or not sale_order_id or not packages_sent_date"
                             confirm="Se le avisará al marketplace que surtes este pedido completo. No se puede deshacer. ¿Continuar?"/>
+                    <button name="action_fetch_labels" type="object" string="Descargar guías" class="btn-primary"
+                            invisible="not accepted_date or labels_date"/>
+                    <button name="action_fetch_labels" type="object" string="Volver a descargar guías"
+                            invisible="not labels_date"/>
                     <field name="state" widget="statusbar" statusbar_visible="new,done"/>
                 </header>
                 <sheet>
@@ -64,6 +68,7 @@
                             <field name="sale_order_id"/>
                             <field name="packages_sent_date" invisible="not packages_sent_date"/>
                             <field name="accepted_date" invisible="not accepted_date"/>
+                            <field name="labels_date" invisible="not labels_date"/>
                             <field name="last_sync_date"/>
                         </group>
                     </group>
@@ -80,6 +85,9 @@
                                 </list>
                             </field>
                             <p class="text-muted">Un paquete = una guía. Se calculan con la caja estándar de la categoría de cada prenda; puedes cambiarlos antes de enviarlos.</p>
+                        </page>
+                        <page string="Guías" name="labels" invisible="not accepted_date">
+                            <field name="label_attachment_ids" widget="many2many_binary"/>
                         </page>
                         <page string="Datos recibidos" name="payload">
                             <field name="payload" widget="ace" options="{'mode': 'js'}"/>

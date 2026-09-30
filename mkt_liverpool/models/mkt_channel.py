@@ -1,6 +1,9 @@
+import io
 import logging
 import math
+import mimetypes
 import time
+import zipfile
 
 import requests
 from dateutil import parser as dateparser
@@ -19,6 +22,7 @@ LIVERPOOL_URLS = {
 # Liverpool answers 406 to "Accept: application/json" on these endpoints.
 ACCEPT_PRIVATE_V1 = "application/vnd.private.api.v1+json"
 PAGE_SIZE = 100  # maximum allowed by EUREM-11
+LABEL_DOCUMENT_CODE = "Guia"  # "Etiqueta de Envío" in EUREM-72
 
 # Softline parcel limits from the orders manual (EUREM-31).
 PACKAGE_LIMITS = {"weight": 35, "height": 100, "length": 120, "width": 100}
@@ -179,6 +183,50 @@ class MktChannel(models.Model):
                 self.env._("Liverpool devolvió %(code)s: %(body)s", code=response.status_code, body=response.text[:500])
             )
         return True
+
+    def _adapter_fetch_labels(self, order):
+        """EUREM-72 tells whether the labels exist yet; only then EUREM-73
+        downloads them (one file as is, several as a ZIP)."""
+        if self.backend != "liverpool":
+            return super()._adapter_fetch_labels(order)
+        data = self._lv_json(
+            self._lv_request(
+                "GET",
+                f"documentmanagement/documents/orders/{order.external_id}",
+                "EUREM-72 documentos del pedido",
+                accept="*/*",
+            )
+        )
+        labels = [
+            doc for doc in data.get("documents") or []
+            if (doc.get("documentType") or {}).get("code") == LABEL_DOCUMENT_CODE
+        ]
+        if not labels:
+            raise UserError(self.env._("Liverpool todavía no genera las guías de este pedido. Intenta más tarde."))
+        response = self._lv_request(
+            "GET",
+            "documentmanagement/documents/entities/ORDER/download",
+            "EUREM-73 descarga de guías",
+            params={"order_ids": order.external_id, "document_codes": LABEL_DOCUMENT_CODE},
+            accept="*/*",
+        )
+        if not response.ok:
+            raise UserError(
+                self.env._("Liverpool devolvió %(code)s: %(body)s", code=response.status_code, body=response.text[:500])
+            )
+        content = response.content
+        if content[:4] == b"PK\x03\x04":
+            with zipfile.ZipFile(io.BytesIO(content)) as archive:
+                files = [(n, archive.read(n)) for n in archive.namelist() if not n.endswith("/")]
+        else:
+            files = [(labels[0].get("fileName") or f"guia-{order.external_id}.zpl", content)]
+        return [(name, data_, self._lv_mimetype(name)) for name, data_ in files]
+
+    @staticmethod
+    def _lv_mimetype(name):
+        if name.lower().endswith(".zpl"):
+            return "application/zpl"
+        return mimetypes.guess_type(name)[0] or "application/octet-stream"
 
     def _adapter_accept_order(self, order):
         """EUREM-21. The manual asks to check the current state with EUREM-11

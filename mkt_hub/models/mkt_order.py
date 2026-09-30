@@ -1,3 +1,4 @@
+import base64
 import json
 import unicodedata
 
@@ -46,6 +47,16 @@ class MktOrder(models.Model):
     payload = fields.Text(string="Datos recibidos (JSON)", readonly=True)
     last_sync_date = fields.Datetime(string="Última actualización", readonly=True)
     accepted_date = fields.Datetime(string="Aceptado el", readonly=True, copy=False)
+    labels_date = fields.Datetime(string="Guías descargadas el", readonly=True, copy=False)
+    label_attachment_ids = fields.Many2many(
+        "ir.attachment",
+        "mkt_order_label_attachment_rel",
+        "order_id",
+        "attachment_id",
+        string="Guías",
+        readonly=True,
+        copy=False,
+    )
     package_ids = fields.One2many("mkt.order.package", "order_id", string="Paquetes", copy=False)
     package_count = fields.Integer(string="Guías", compute="_compute_package_count")
     packages_sent_date = fields.Datetime(
@@ -165,6 +176,41 @@ class MktOrder(models.Model):
             )
         self.channel_id._adapter_send_packages(self)
         self.write({"packages_sent_date": fields.Datetime.now(), "message": False})
+        return True
+
+    # ------------------------------------------------------------------
+    # Shipping labels
+    # ------------------------------------------------------------------
+    def action_fetch_labels(self):
+        """Download the shipping labels the marketplace generated after the
+        acceptance and attach them to the order and to its delivery."""
+        self.ensure_one()
+        if not self.accepted_date:
+            raise UserError(self.env._("Las guías se generan después de aceptar el pedido."))
+        files = self.channel_id._adapter_fetch_labels(self)
+        pickings = self.sale_order_id.picking_ids.filtered(lambda p: p.picking_type_code == "outgoing")
+        Attachment = self.env["ir.attachment"]
+        # A new download replaces the previous one, also on the delivery.
+        Attachment.search([
+            ("res_model", "=", "stock.picking"),
+            ("res_id", "in", pickings.ids),
+            ("name", "in", self.label_attachment_ids.mapped("name")),
+        ]).unlink()
+        labels = Attachment
+        for name, content, mimetype in files:
+            datas = base64.b64encode(content)
+            labels |= Attachment.create(
+                {"name": name, "datas": datas, "mimetype": mimetype, "res_model": self._name, "res_id": self.id}
+            )
+            for picking in pickings:
+                Attachment.create(
+                    {"name": name, "datas": datas, "mimetype": mimetype, "res_model": picking._name, "res_id": picking.id}
+                )
+        (self.label_attachment_ids - labels).unlink()
+        self.write({"label_attachment_ids": [fields.Command.set(labels.ids)], "labels_date": fields.Datetime.now()})
+        for picking in pickings:
+            picking.message_post(body=self.env._("Guías de %(order)s descargadas: %(files)s",
+                                                 order=self.name, files=", ".join(labels.mapped("name"))))
         return True
 
     # ------------------------------------------------------------------
