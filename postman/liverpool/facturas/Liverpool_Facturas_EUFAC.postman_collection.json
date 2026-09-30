@@ -1,0 +1,871 @@
+{
+  "info": {
+    "_postman_id": "f1080a3f-979b-420a-be6b-219939b083fd",
+    "name": "Liverpool · Gestión de Facturas (EUFAC) · TED LAPIDUS",
+    "description": "Manual Gestión de Facturas EU V2.0. Seller 8949, tienda de pruebas {{SHOPID}}.\n\nOrden de uso por remisión: 1) EUFAC-04 Por remisión → 2) EUFAC-03 Responder → 3) EUFAC-04 Por remisión (debe quedar SENT).\n\nPlazo: 5 días desde la solicitud; después hay reembolso al cliente.\nLímite: 6000 líneas cada 15 minutos por API. KPI: 99 % sin errores al mes.\n\nLa llave va en el Environment como secreta; esta colección no la guarda.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "apikey",
+    "apikey": [
+      {
+        "key": "key",
+        "value": "apikey",
+        "type": "string"
+      },
+      {
+        "key": "value",
+        "value": "{{apikey}}",
+        "type": "string"
+      },
+      {
+        "key": "in",
+        "value": "header",
+        "type": "string"
+      }
+    ]
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Revisión local antes de enviar (no llama a Liverpool).",
+          "// Cada llamada con error cuenta contra el KPI de 99 % sin errores (manual, Anexo 4.1).",
+          "const faltan = [];",
+          "const url = pm.environment.get(\"URL_QA\") || \"\";",
+          "if (url !== \"https://qat-api.liverpool.com.mx/api/\") faltan.push(\"Environment '\" + \"Liverpool QA - TED LAPIDUS\" + \"' seleccionado (URL_QA de QA)\");",
+          "if (!pm.environment.get(\"apikey\")) faltan.push(\"apikey en 'Current value' del Environment\");",
+          "if (!pm.environment.get(\"SHOPID\")) faltan.push(\"SHOPID\");",
+          "const destino = pm.variables.replaceIn(pm.request.url.toString());",
+          "if (destino.includes(\"{{\")) faltan.push(\"variables que no existen en la URL: \" + destino);",
+          "pm.request.url.query.each(p => {",
+          "    if (!p.disabled && pm.variables.replaceIn(p.value || \"\") === \"\") faltan.push(\"valor del parámetro \" + p.key);",
+          "});",
+          "if (faltan.length) {",
+          "    console.error(\"NO SE ENVIÓ '\" + pm.info.requestName + \"'. Falta: \" + faltan.join(\" | \"));",
+          "    pm.execution.skipRequest();",
+          "}"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "EUFAC-04 Consulta de facturas",
+      "description": "GET ordermanagement/invoices/request/status. Estatus en la consulta: Solicitada, Contestada, Cancelada, Correccion. En la respuesta: REQUESTED, SENT, CANCELLED, CORRECTION.",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// EUFAC-04: respuesta según el ejemplo del manual (page, size, total, items).",
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "let body = null;",
+              "try { body = pm.response.json(); } catch (e) { console.error(\"La respuesta no es JSON:\", pm.response.text()); }",
+              "pm.test(\"Trae page, size, total e items\", () => {",
+              "    pm.expect(body).to.be.an(\"object\");",
+              "    [\"page\", \"size\", \"total\"].forEach(k => pm.expect(body).to.have.property(k));",
+              "    pm.expect(body.items).to.be.an(\"array\");",
+              "});",
+              "const conocidos = [\"REQUESTED\", \"SENT\", \"CANCELLED\", \"CORRECTION\"];",
+              "((body && body.items) || []).forEach(item => {",
+              "    const clave = \"estatus_\" + item.orderId;",
+              "    const antes = pm.environment.get(clave);",
+              "    pm.test(\"Remisión \" + item.orderId + \": estatus \" + item.status + \" es uno de los 4 del manual\",",
+              "        () => pm.expect(conocidos).to.include(item.status));",
+              "    if (antes === \"ENVIADA_POR_VERIFICAR\") {",
+              "        pm.test(\"Remisión \" + item.orderId + \": después de EUFAC-03 quedó Contestada (SENT)\",",
+              "            () => pm.expect(item.status).to.eql(\"SENT\"));",
+              "    }",
+              "    pm.environment.set(clave, item.status);",
+              "    console.log(\"Remisión\", item.orderId, \"| estatus\", item.status, \"| solicitada\", item.requestedAt,",
+              "        \"| fecha límite\", item.deadlineAt, \"|\", item.responseState, \"| RFC\", item.rfc, \"|\", item.fullName,",
+              "        \"| régimen\", item.taxRegime && item.taxRegime.code, \"| uso CFDI\", item.cfdi && item.cfdi.code,",
+              "        \"| método\", item.paymentMethod && item.paymentMethod.code, \"| forma\", item.paymentForm && item.paymentForm.code,",
+              "        \"| CP\", item.zipCode, \"| correo\", item.email);",
+              "});",
+              "if (body && body.total > (body.page + 1) * body.size) {",
+              "    console.warn(\"Hay más resultados: total \" + body.total + \". Repite con page=\" + (body.page + 1) + \".\");",
+              "}"
+            ]
+          }
+        }
+      ],
+      "item": [
+        {
+          "name": "EUFAC-04 · Pendientes (Solicitada, Correccion)",
+          "event": [],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{URL_QA}}ordermanagement/invoices/request/status?shop_ids={{SHOPID}}&status=Solicitada,Correccion",
+              "host": [
+                "{{URL_QA}}ordermanagement"
+              ],
+              "path": [
+                "invoices",
+                "request",
+                "status"
+              ],
+              "query": [
+                {
+                  "key": "shop_ids",
+                  "value": "{{SHOPID}}",
+                  "description": "Número de tienda.",
+                  "disabled": false
+                },
+                {
+                  "key": "status",
+                  "value": "Solicitada,Correccion",
+                  "description": "Varios estatus separados por coma (manual v2.0).",
+                  "disabled": false
+                },
+                {
+                  "key": "page",
+                  "value": "0",
+                  "description": "Hoja a leer (el ejemplo del manual empieza en 0). Actívalo si total > size.",
+                  "disabled": true
+                },
+                {
+                  "key": "size",
+                  "value": "100",
+                  "description": "Resultados por hoja, de 1 a 100 (máximo 100).",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Facturas que falta responder. Manual: 'En la consulta por estatus puedes concatenar varios estatus'."
+          },
+          "response": []
+        },
+        {
+          "name": "EUFAC-04 · Por remisión 9000003393 (1 SKU)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const remision = pm.request.url.query.find(q => q.key === \"order_id\" && !q.disabled);",
+                  "const buscada = pm.variables.replaceIn(remision.value);",
+                  "let items = [];",
+                  "try { items = pm.response.json().items || []; } catch (e) {}",
+                  "pm.test(\"La respuesta trae la remisión \" + buscada, () =>",
+                  "    pm.expect(items.map(i => String(i.orderId))).to.include(buscada));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{URL_QA}}ordermanagement/invoices/request/status?order_id={{REM_1SKU_A}}&shop_ids={{SHOPID}}",
+              "host": [
+                "{{URL_QA}}ordermanagement"
+              ],
+              "path": [
+                "invoices",
+                "request",
+                "status"
+              ],
+              "query": [
+                {
+                  "key": "order_id",
+                  "value": "{{REM_1SKU_A}}",
+                  "description": "Remisión del set de pruebas (1 SKU).",
+                  "disabled": false
+                },
+                {
+                  "key": "shop_ids",
+                  "value": "{{SHOPID}}",
+                  "description": "Número de tienda.",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "Consulta por remisión (manual, sección 1). Remisión de prueba 9000003393, 1 SKU. Guarda el estatus para que EUFAC-03 sepa si se puede responder, y verifica 'SENT' después de responder."
+          },
+          "response": []
+        },
+        {
+          "name": "EUFAC-04 · Por remisión 9000003394 (1 SKU)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const remision = pm.request.url.query.find(q => q.key === \"order_id\" && !q.disabled);",
+                  "const buscada = pm.variables.replaceIn(remision.value);",
+                  "let items = [];",
+                  "try { items = pm.response.json().items || []; } catch (e) {}",
+                  "pm.test(\"La respuesta trae la remisión \" + buscada, () =>",
+                  "    pm.expect(items.map(i => String(i.orderId))).to.include(buscada));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{URL_QA}}ordermanagement/invoices/request/status?order_id={{REM_1SKU_B}}&shop_ids={{SHOPID}}",
+              "host": [
+                "{{URL_QA}}ordermanagement"
+              ],
+              "path": [
+                "invoices",
+                "request",
+                "status"
+              ],
+              "query": [
+                {
+                  "key": "order_id",
+                  "value": "{{REM_1SKU_B}}",
+                  "description": "Remisión del set de pruebas (1 SKU).",
+                  "disabled": false
+                },
+                {
+                  "key": "shop_ids",
+                  "value": "{{SHOPID}}",
+                  "description": "Número de tienda.",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "Consulta por remisión (manual, sección 1). Remisión de prueba 9000003394, 1 SKU. Guarda el estatus para que EUFAC-03 sepa si se puede responder, y verifica 'SENT' después de responder."
+          },
+          "response": []
+        },
+        {
+          "name": "EUFAC-04 · Por remisión 9000003395 (2 SKU)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const remision = pm.request.url.query.find(q => q.key === \"order_id\" && !q.disabled);",
+                  "const buscada = pm.variables.replaceIn(remision.value);",
+                  "let items = [];",
+                  "try { items = pm.response.json().items || []; } catch (e) {}",
+                  "pm.test(\"La respuesta trae la remisión \" + buscada, () =>",
+                  "    pm.expect(items.map(i => String(i.orderId))).to.include(buscada));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{URL_QA}}ordermanagement/invoices/request/status?order_id={{REM_2SKU_A}}&shop_ids={{SHOPID}}",
+              "host": [
+                "{{URL_QA}}ordermanagement"
+              ],
+              "path": [
+                "invoices",
+                "request",
+                "status"
+              ],
+              "query": [
+                {
+                  "key": "order_id",
+                  "value": "{{REM_2SKU_A}}",
+                  "description": "Remisión del set de pruebas (2 SKU).",
+                  "disabled": false
+                },
+                {
+                  "key": "shop_ids",
+                  "value": "{{SHOPID}}",
+                  "description": "Número de tienda.",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "Consulta por remisión (manual, sección 1). Remisión de prueba 9000003395, 2 SKU. Guarda el estatus para que EUFAC-03 sepa si se puede responder, y verifica 'SENT' después de responder."
+          },
+          "response": []
+        },
+        {
+          "name": "EUFAC-04 · Por remisión 9000003396 (2 SKU)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const remision = pm.request.url.query.find(q => q.key === \"order_id\" && !q.disabled);",
+                  "const buscada = pm.variables.replaceIn(remision.value);",
+                  "let items = [];",
+                  "try { items = pm.response.json().items || []; } catch (e) {}",
+                  "pm.test(\"La respuesta trae la remisión \" + buscada, () =>",
+                  "    pm.expect(items.map(i => String(i.orderId))).to.include(buscada));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{URL_QA}}ordermanagement/invoices/request/status?order_id={{REM_2SKU_B}}&shop_ids={{SHOPID}}",
+              "host": [
+                "{{URL_QA}}ordermanagement"
+              ],
+              "path": [
+                "invoices",
+                "request",
+                "status"
+              ],
+              "query": [
+                {
+                  "key": "order_id",
+                  "value": "{{REM_2SKU_B}}",
+                  "description": "Remisión del set de pruebas (2 SKU).",
+                  "disabled": false
+                },
+                {
+                  "key": "shop_ids",
+                  "value": "{{SHOPID}}",
+                  "description": "Número de tienda.",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "Consulta por remisión (manual, sección 1). Remisión de prueba 9000003396, 2 SKU. Guarda el estatus para que EUFAC-03 sepa si se puede responder, y verifica 'SENT' después de responder."
+          },
+          "response": []
+        },
+        {
+          "name": "EUFAC-04 · Contestadas",
+          "event": [],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{URL_QA}}ordermanagement/invoices/request/status?shop_ids={{SHOPID}}&status=Contestada",
+              "host": [
+                "{{URL_QA}}ordermanagement"
+              ],
+              "path": [
+                "invoices",
+                "request",
+                "status"
+              ],
+              "query": [
+                {
+                  "key": "shop_ids",
+                  "value": "{{SHOPID}}",
+                  "description": "Número de tienda.",
+                  "disabled": false
+                },
+                {
+                  "key": "status",
+                  "value": "Contestada",
+                  "description": "Facturas ya respondidas.",
+                  "disabled": false
+                },
+                {
+                  "key": "page",
+                  "value": "0",
+                  "description": "Hoja a leer (el ejemplo del manual empieza en 0). Actívalo si total > size.",
+                  "disabled": true
+                },
+                {
+                  "key": "size",
+                  "value": "100",
+                  "description": "Resultados por hoja, de 1 a 100 (máximo 100).",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Consulta por estatus Contestada (manual, sección 1)."
+          },
+          "response": []
+        },
+        {
+          "name": "EUFAC-04 · Por fecha de solicitud",
+          "event": [],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{URL_QA}}ordermanagement/invoices/request/status?shop_ids={{SHOPID}}&requested_at_start={{FECHA_INICIO}}&requested_at_end={{FECHA_FIN}}",
+              "host": [
+                "{{URL_QA}}ordermanagement"
+              ],
+              "path": [
+                "invoices",
+                "request",
+                "status"
+              ],
+              "query": [
+                {
+                  "key": "shop_ids",
+                  "value": "{{SHOPID}}",
+                  "description": "Número de tienda.",
+                  "disabled": false
+                },
+                {
+                  "key": "requested_at_start",
+                  "value": "{{FECHA_INICIO}}",
+                  "description": "Formato del manual: 2024-02-01T05:59:59.000Z",
+                  "disabled": false
+                },
+                {
+                  "key": "requested_at_end",
+                  "value": "{{FECHA_FIN}}",
+                  "description": "Formato del manual: 2024-02-01T05:59:59.000Z",
+                  "disabled": false
+                },
+                {
+                  "key": "page",
+                  "value": "0",
+                  "description": "Hoja a leer (el ejemplo del manual empieza en 0). Actívalo si total > size.",
+                  "disabled": true
+                },
+                {
+                  "key": "size",
+                  "value": "100",
+                  "description": "Resultados por hoja, de 1 a 100 (máximo 100).",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Llena FECHA_INICIO y FECHA_FIN en el Environment antes de usarla."
+          },
+          "response": []
+        },
+        {
+          "name": "EUFAC-04 · Por fecha límite de respuesta",
+          "event": [],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{URL_QA}}ordermanagement/invoices/request/status?shop_ids={{SHOPID}}&response_deadline_start={{FECHA_INICIO}}&response_deadline_end={{FECHA_FIN}}",
+              "host": [
+                "{{URL_QA}}ordermanagement"
+              ],
+              "path": [
+                "invoices",
+                "request",
+                "status"
+              ],
+              "query": [
+                {
+                  "key": "shop_ids",
+                  "value": "{{SHOPID}}",
+                  "description": "Número de tienda.",
+                  "disabled": false
+                },
+                {
+                  "key": "response_deadline_start",
+                  "value": "{{FECHA_INICIO}}",
+                  "description": "Formato del manual: 2024-02-01T05:59:59.000Z",
+                  "disabled": false
+                },
+                {
+                  "key": "response_deadline_end",
+                  "value": "{{FECHA_FIN}}",
+                  "description": "Formato del manual: 2024-02-01T05:59:59.000Z",
+                  "disabled": false
+                },
+                {
+                  "key": "page",
+                  "value": "0",
+                  "description": "Hoja a leer (el ejemplo del manual empieza en 0). Actívalo si total > size.",
+                  "disabled": true
+                },
+                {
+                  "key": "size",
+                  "value": "100",
+                  "description": "Resultados por hoja, de 1 a 100 (máximo 100).",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Llena FECHA_INICIO y FECHA_FIN en el Environment antes de usarla."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "EUFAC-03 Respuesta de facturas",
+      "description": "POST ordermanagement/invoices/response, form-data: filePdf, fileXml, shop_ids, order_id.",
+      "item": [
+        {
+          "name": "EUFAC-03 · Responder remisión 9000003393 (1 SKU)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// EUFAC-03: el manual pide responder solo facturas en Solicitada o Corrección,",
+                  "// con los dos archivos (PDF y XML), la tienda y el pedido.",
+                  "const fd = pm.request.body.formdata;",
+                  "const campo = k => fd.find(i => i.key === k && !i.disabled);",
+                  "const archivo = k => { const c = campo(k); const s = c && c.src; return Array.isArray(s) ? s[0] : s; };",
+                  "const remision = pm.variables.replaceIn(campo(\"order_id\").value);",
+                  "const problemas = [];",
+                  "const pdf = archivo(\"filePdf\"), xml = archivo(\"fileXml\");",
+                  "if (!pdf || !String(pdf).toLowerCase().endsWith(\".pdf\")) problemas.push(\"elegir el PDF en filePdf\");",
+                  "if (!xml || !String(xml).toLowerCase().endsWith(\".xml\")) problemas.push(\"elegir el XML en fileXml\");",
+                  "const estatus = pm.environment.get(\"estatus_\" + remision);",
+                  "if (estatus !== \"REQUESTED\" && estatus !== \"CORRECTION\") {",
+                  "    problemas.push(\"la remisión \" + remision + \" tiene estatus '\" + (estatus || \"sin consultar\") +",
+                  "        \"'. Primero corre 'EUFAC-04 · Por remisión \" + remision + \"'; solo se responde en Solicitada o Corrección\");",
+                  "}",
+                  "if (problemas.length) {",
+                  "    console.error(\"NO SE ENVIÓ '\" + pm.info.requestName + \"'. Falta: \" + problemas.join(\" | \"));",
+                  "    pm.execution.skipRequest();",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// El manual no documenta el cuerpo de la respuesta: se revisa el código HTTP y se guarda el texto.",
+                  "const remision = pm.variables.replaceIn(pm.request.body.formdata.find(i => i.key === \"order_id\").value);",
+                  "pm.test(\"HTTP 2xx\", () => pm.expect(pm.response.code).to.be.within(200, 299));",
+                  "console.log(\"EUFAC-03 remisión \" + remision + \" → HTTP \" + pm.response.code + \": \" + pm.response.text());",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "    // Evita un segundo envío y pide verificar con EUFAC-04 (debe quedar SENT).",
+                  "    pm.environment.set(\"estatus_\" + remision, \"ENVIADA_POR_VERIFICAR\");",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "filePdf",
+                  "type": "file",
+                  "src": [],
+                  "description": "PDF de la factura timbrada."
+                },
+                {
+                  "key": "fileXml",
+                  "type": "file",
+                  "src": [],
+                  "description": "XML CFDI timbrado."
+                },
+                {
+                  "key": "shop_ids",
+                  "value": "{{SHOPID}}",
+                  "type": "text"
+                },
+                {
+                  "key": "order_id",
+                  "value": "{{REM_1SKU_A}}",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{URL_QA}}ordermanagement/invoices/response",
+              "host": [
+                "{{URL_QA}}ordermanagement"
+              ],
+              "path": [
+                "invoices",
+                "response"
+              ]
+            },
+            "description": "Respuesta de la factura de la remisión 9000003393 (1 SKU), manual sección 2. Antes: correr 'EUFAC-04 · Por remisión' (debe estar en Solicitada o Corrección). Después: correr de nuevo 'EUFAC-04 · Por remisión' para ver 'SENT' (Contestada)."
+          },
+          "response": []
+        },
+        {
+          "name": "EUFAC-03 · Responder remisión 9000003394 (1 SKU)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// EUFAC-03: el manual pide responder solo facturas en Solicitada o Corrección,",
+                  "// con los dos archivos (PDF y XML), la tienda y el pedido.",
+                  "const fd = pm.request.body.formdata;",
+                  "const campo = k => fd.find(i => i.key === k && !i.disabled);",
+                  "const archivo = k => { const c = campo(k); const s = c && c.src; return Array.isArray(s) ? s[0] : s; };",
+                  "const remision = pm.variables.replaceIn(campo(\"order_id\").value);",
+                  "const problemas = [];",
+                  "const pdf = archivo(\"filePdf\"), xml = archivo(\"fileXml\");",
+                  "if (!pdf || !String(pdf).toLowerCase().endsWith(\".pdf\")) problemas.push(\"elegir el PDF en filePdf\");",
+                  "if (!xml || !String(xml).toLowerCase().endsWith(\".xml\")) problemas.push(\"elegir el XML en fileXml\");",
+                  "const estatus = pm.environment.get(\"estatus_\" + remision);",
+                  "if (estatus !== \"REQUESTED\" && estatus !== \"CORRECTION\") {",
+                  "    problemas.push(\"la remisión \" + remision + \" tiene estatus '\" + (estatus || \"sin consultar\") +",
+                  "        \"'. Primero corre 'EUFAC-04 · Por remisión \" + remision + \"'; solo se responde en Solicitada o Corrección\");",
+                  "}",
+                  "if (problemas.length) {",
+                  "    console.error(\"NO SE ENVIÓ '\" + pm.info.requestName + \"'. Falta: \" + problemas.join(\" | \"));",
+                  "    pm.execution.skipRequest();",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// El manual no documenta el cuerpo de la respuesta: se revisa el código HTTP y se guarda el texto.",
+                  "const remision = pm.variables.replaceIn(pm.request.body.formdata.find(i => i.key === \"order_id\").value);",
+                  "pm.test(\"HTTP 2xx\", () => pm.expect(pm.response.code).to.be.within(200, 299));",
+                  "console.log(\"EUFAC-03 remisión \" + remision + \" → HTTP \" + pm.response.code + \": \" + pm.response.text());",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "    // Evita un segundo envío y pide verificar con EUFAC-04 (debe quedar SENT).",
+                  "    pm.environment.set(\"estatus_\" + remision, \"ENVIADA_POR_VERIFICAR\");",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "filePdf",
+                  "type": "file",
+                  "src": [],
+                  "description": "PDF de la factura timbrada."
+                },
+                {
+                  "key": "fileXml",
+                  "type": "file",
+                  "src": [],
+                  "description": "XML CFDI timbrado."
+                },
+                {
+                  "key": "shop_ids",
+                  "value": "{{SHOPID}}",
+                  "type": "text"
+                },
+                {
+                  "key": "order_id",
+                  "value": "{{REM_1SKU_B}}",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{URL_QA}}ordermanagement/invoices/response",
+              "host": [
+                "{{URL_QA}}ordermanagement"
+              ],
+              "path": [
+                "invoices",
+                "response"
+              ]
+            },
+            "description": "Respuesta de la factura de la remisión 9000003394 (1 SKU), manual sección 2. Antes: correr 'EUFAC-04 · Por remisión' (debe estar en Solicitada o Corrección). Después: correr de nuevo 'EUFAC-04 · Por remisión' para ver 'SENT' (Contestada)."
+          },
+          "response": []
+        },
+        {
+          "name": "EUFAC-03 · Responder remisión 9000003395 (2 SKU)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// EUFAC-03: el manual pide responder solo facturas en Solicitada o Corrección,",
+                  "// con los dos archivos (PDF y XML), la tienda y el pedido.",
+                  "const fd = pm.request.body.formdata;",
+                  "const campo = k => fd.find(i => i.key === k && !i.disabled);",
+                  "const archivo = k => { const c = campo(k); const s = c && c.src; return Array.isArray(s) ? s[0] : s; };",
+                  "const remision = pm.variables.replaceIn(campo(\"order_id\").value);",
+                  "const problemas = [];",
+                  "const pdf = archivo(\"filePdf\"), xml = archivo(\"fileXml\");",
+                  "if (!pdf || !String(pdf).toLowerCase().endsWith(\".pdf\")) problemas.push(\"elegir el PDF en filePdf\");",
+                  "if (!xml || !String(xml).toLowerCase().endsWith(\".xml\")) problemas.push(\"elegir el XML en fileXml\");",
+                  "const estatus = pm.environment.get(\"estatus_\" + remision);",
+                  "if (estatus !== \"REQUESTED\" && estatus !== \"CORRECTION\") {",
+                  "    problemas.push(\"la remisión \" + remision + \" tiene estatus '\" + (estatus || \"sin consultar\") +",
+                  "        \"'. Primero corre 'EUFAC-04 · Por remisión \" + remision + \"'; solo se responde en Solicitada o Corrección\");",
+                  "}",
+                  "if (problemas.length) {",
+                  "    console.error(\"NO SE ENVIÓ '\" + pm.info.requestName + \"'. Falta: \" + problemas.join(\" | \"));",
+                  "    pm.execution.skipRequest();",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// El manual no documenta el cuerpo de la respuesta: se revisa el código HTTP y se guarda el texto.",
+                  "const remision = pm.variables.replaceIn(pm.request.body.formdata.find(i => i.key === \"order_id\").value);",
+                  "pm.test(\"HTTP 2xx\", () => pm.expect(pm.response.code).to.be.within(200, 299));",
+                  "console.log(\"EUFAC-03 remisión \" + remision + \" → HTTP \" + pm.response.code + \": \" + pm.response.text());",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "    // Evita un segundo envío y pide verificar con EUFAC-04 (debe quedar SENT).",
+                  "    pm.environment.set(\"estatus_\" + remision, \"ENVIADA_POR_VERIFICAR\");",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "filePdf",
+                  "type": "file",
+                  "src": [],
+                  "description": "PDF de la factura timbrada."
+                },
+                {
+                  "key": "fileXml",
+                  "type": "file",
+                  "src": [],
+                  "description": "XML CFDI timbrado."
+                },
+                {
+                  "key": "shop_ids",
+                  "value": "{{SHOPID}}",
+                  "type": "text"
+                },
+                {
+                  "key": "order_id",
+                  "value": "{{REM_2SKU_A}}",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{URL_QA}}ordermanagement/invoices/response",
+              "host": [
+                "{{URL_QA}}ordermanagement"
+              ],
+              "path": [
+                "invoices",
+                "response"
+              ]
+            },
+            "description": "Respuesta de la factura de la remisión 9000003395 (2 SKU), manual sección 2. Antes: correr 'EUFAC-04 · Por remisión' (debe estar en Solicitada o Corrección). Después: correr de nuevo 'EUFAC-04 · Por remisión' para ver 'SENT' (Contestada)."
+          },
+          "response": []
+        },
+        {
+          "name": "EUFAC-03 · Responder remisión 9000003396 (2 SKU)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// EUFAC-03: el manual pide responder solo facturas en Solicitada o Corrección,",
+                  "// con los dos archivos (PDF y XML), la tienda y el pedido.",
+                  "const fd = pm.request.body.formdata;",
+                  "const campo = k => fd.find(i => i.key === k && !i.disabled);",
+                  "const archivo = k => { const c = campo(k); const s = c && c.src; return Array.isArray(s) ? s[0] : s; };",
+                  "const remision = pm.variables.replaceIn(campo(\"order_id\").value);",
+                  "const problemas = [];",
+                  "const pdf = archivo(\"filePdf\"), xml = archivo(\"fileXml\");",
+                  "if (!pdf || !String(pdf).toLowerCase().endsWith(\".pdf\")) problemas.push(\"elegir el PDF en filePdf\");",
+                  "if (!xml || !String(xml).toLowerCase().endsWith(\".xml\")) problemas.push(\"elegir el XML en fileXml\");",
+                  "const estatus = pm.environment.get(\"estatus_\" + remision);",
+                  "if (estatus !== \"REQUESTED\" && estatus !== \"CORRECTION\") {",
+                  "    problemas.push(\"la remisión \" + remision + \" tiene estatus '\" + (estatus || \"sin consultar\") +",
+                  "        \"'. Primero corre 'EUFAC-04 · Por remisión \" + remision + \"'; solo se responde en Solicitada o Corrección\");",
+                  "}",
+                  "if (problemas.length) {",
+                  "    console.error(\"NO SE ENVIÓ '\" + pm.info.requestName + \"'. Falta: \" + problemas.join(\" | \"));",
+                  "    pm.execution.skipRequest();",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// El manual no documenta el cuerpo de la respuesta: se revisa el código HTTP y se guarda el texto.",
+                  "const remision = pm.variables.replaceIn(pm.request.body.formdata.find(i => i.key === \"order_id\").value);",
+                  "pm.test(\"HTTP 2xx\", () => pm.expect(pm.response.code).to.be.within(200, 299));",
+                  "console.log(\"EUFAC-03 remisión \" + remision + \" → HTTP \" + pm.response.code + \": \" + pm.response.text());",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "    // Evita un segundo envío y pide verificar con EUFAC-04 (debe quedar SENT).",
+                  "    pm.environment.set(\"estatus_\" + remision, \"ENVIADA_POR_VERIFICAR\");",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "filePdf",
+                  "type": "file",
+                  "src": [],
+                  "description": "PDF de la factura timbrada."
+                },
+                {
+                  "key": "fileXml",
+                  "type": "file",
+                  "src": [],
+                  "description": "XML CFDI timbrado."
+                },
+                {
+                  "key": "shop_ids",
+                  "value": "{{SHOPID}}",
+                  "type": "text"
+                },
+                {
+                  "key": "order_id",
+                  "value": "{{REM_2SKU_B}}",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{URL_QA}}ordermanagement/invoices/response",
+              "host": [
+                "{{URL_QA}}ordermanagement"
+              ],
+              "path": [
+                "invoices",
+                "response"
+              ]
+            },
+            "description": "Respuesta de la factura de la remisión 9000003396 (2 SKU), manual sección 2. Antes: correr 'EUFAC-04 · Por remisión' (debe estar en Solicitada o Corrección). Después: correr de nuevo 'EUFAC-04 · Por remisión' para ver 'SENT' (Contestada)."
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}
