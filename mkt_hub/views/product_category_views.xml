@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="product_category_form_view_mkt" model="ir.ui.view">
+        <field name="name">product.category.form.mkt</field>
+        <field name="model">product.category</field>
+        <field name="inherit_id" ref="product.product_category_form_view"/>
+        <field name="arch" type="xml">
+            <xpath expr="//sheet" position="inside">
+                <group name="mkt_shipping" string="Marketplaces: caja estándar de envío">
+                    <group>
+                        <field name="mkt_ship_weight"/>
+                    </group>
+                    <group>
+                        <field name="mkt_ship_length"/>
+                        <field name="mkt_ship_width"/>
+                        <field name="mkt_ship_height"/>
+                    </group>
+                </group>
+            </xpath>
+        </field>
+    </record>
+
+    <record id="product_category_list_view_mkt" model="ir.ui.view">
+        <field name="name">product.category.list.mkt</field>
+        <field name="model">product.category</field>
+        <field name="inherit_id" ref="product.product_category_list_view"/>
+        <field name="arch" type="xml">
+            <field name="display_name" position="after">
+                <field name="mkt_ship_weight" optional="show"/>
+                <field name="mkt_ship_length" optional="show"/>
+                <field name="mkt_ship_width" optional="show"/>
+                <field name="mkt_ship_height" optional="show"/>
+            </field>
+        </field>
+    </record>
+</odoo>
