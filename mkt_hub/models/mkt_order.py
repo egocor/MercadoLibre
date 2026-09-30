@@ -180,6 +180,12 @@ class MktOrder(models.Model):
                 order.message = self.env._("Primero hay que crear el pedido de venta.")
                 failed += 1
                 continue
+            if not order.packages_sent_date:
+                # Accepting without parcels makes the marketplace use default
+                # measures, and the labels can no longer be generated.
+                order.message = self.env._("Primero envía los paquetes; después acepta el pedido.")
+                failed += 1
+                continue
             try:
                 with self.env.cr.savepoint():
                     order.channel_id._adapter_accept_order(order)

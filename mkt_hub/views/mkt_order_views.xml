@@ -38,7 +38,7 @@
                     <button name="action_compute_packages" type="object" string="Calcular paquetes"
                             invisible="not to_accept or not sale_order_id"/>
                     <button name="action_accept" type="object" string="Aceptar pedido" class="btn-primary"
-                            invisible="not to_accept or not sale_order_id"
+                            invisible="not to_accept or not sale_order_id or not packages_sent_date"
                             confirm="Se le avisará al marketplace que surtes este pedido completo. No se puede deshacer. ¿Continuar?"/>
                     <field name="state" widget="statusbar" statusbar_visible="new,done"/>
                 </header>
