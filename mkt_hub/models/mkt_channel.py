@@ -117,6 +117,22 @@ class MktChannel(models.Model):
         """Accept every line of ``order`` in the marketplace; raise on failure."""
         raise UserError(self.env._("El marketplace %s no sabe aceptar pedidos.", self.backend))
 
+    def _adapter_normalize_invoice_request(self, raw):
+        """Translate a raw invoice request (the buyer asks for a CFDI) into::
+
+            {
+                "external_id": str, "order_ref": str,  # order external_id
+                "status": "requested" | "correction" | "sent" | "cancelled" | "other",
+                "mkt_status": str,                     # as the marketplace says it
+                "requested_at": datetime, "deadline_at": datetime,
+                "response_state": str, "person_type": str,
+                "vat": str, "name": str, "zip": str, "email": str,
+                "fiscal_regime": str, "cfdi_use": str,  # SAT codes
+                "payment_method": str, "payment_form": str,
+            }
+        """
+        raise UserError(self.env._("El marketplace %s no sabe leer solicitudes de factura.", self.backend))
+
     def _adapter_test_connection(self):
         raise UserError(self.env._("El marketplace %s no tiene prueba de conexión.", self.backend))
 

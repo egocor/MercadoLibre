@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_mkt_channel_form_cfdi" model="ir.ui.view">
+        <field name="name">mkt.channel.form.cfdi</field>
+        <field name="model">mkt.channel</field>
+        <field name="inherit_id" ref="mkt_hub.view_mkt_channel_form"/>
+        <field name="arch" type="xml">
+            <div name="button_box" position="inside">
+                <button name="action_view_invoice_requests" type="object" class="oe_stat_button" icon="fa-file-text-o">
+                    <field name="invoice_request_open_count" widget="statinfo" string="Facturas por atender"/>
+                </button>
+            </div>
+        </field>
+    </record>
+</odoo>

@@ -4,6 +4,7 @@ import logging
 import mimetypes
 import time
 import zipfile
+from datetime import timezone
 
 import requests
 from dateutil import parser as dateparser
@@ -55,6 +56,14 @@ OFFER_STATE_NEW = "11"
 # The only EUOFER-02 status the manual shows. Anything else is kept as
 # "sent" with the status on screen: nothing is assumed about it.
 OFFER_STATUS_DONE = "SUCCESS"
+
+# EUFAC-04 answers in English (Facturas manual V2.0, "Consulta de facturas").
+INVOICE_STATUS = {
+    "REQUESTED": "requested",
+    "CORRECTION": "correction",
+    "SENT": "sent",
+    "CANCELLED": "cancelled",
+}
 
 # States in which the seller still has something to do with the order.
 IMPORTABLE_STATES = {"WAITING_ACCEPTANCE", "SHIPPING", "SHIPPED", "TO_COLLECT", "RECEIVED"}
@@ -410,6 +419,41 @@ class MktChannel(models.Model):
                 }
                 for line in raw.get("order_lines") or []
             ],
+        }
+
+    # ------------------------------------------------------------------
+    # Invoices (EUFAC-04)
+    # ------------------------------------------------------------------
+    def _adapter_normalize_invoice_request(self, raw):
+        if self.backend != "liverpool":
+            return super()._adapter_normalize_invoice_request(raw)
+
+        def code(key):
+            return ((raw.get(key) or {}).get("code") or "").strip()
+
+        def date(key):
+            value = raw.get(key)
+            return dateparser.isoparse(value).astimezone(timezone.utc).replace(tzinfo=None) if value else False
+
+        status = raw.get("status") or ""
+        return {
+            "external_id": (raw.get("id") or {}).get("value") or raw.get("orderId"),
+            "order_ref": raw.get("orderId"),
+            "status": INVOICE_STATUS.get(status, "other"),
+            "mkt_status": status,
+            "requested_at": date("requestedAt"),
+            "deadline_at": date("deadlineAt"),
+            "response_state": raw.get("responseState"),
+            "person_type": raw.get("type"),
+            "vat": (raw.get("rfc") or "").strip().upper(),
+            "name": (raw.get("fullName") or "").strip(),
+            "zip": (raw.get("zipCode") or "").strip(),
+            "email": raw.get("email"),
+            "fiscal_regime": code("taxRegime"),
+            "cfdi_use": code("cfdi"),
+            # The manual sends "pue"; the SAT key is the same letters upper-cased.
+            "payment_method": code("paymentMethod").upper(),
+            "payment_form": code("paymentForm"),
         }
 
     # ------------------------------------------------------------------
