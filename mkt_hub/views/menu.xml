@@ -1,17 +1,39 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
+    <!-- Same layout as the Shopify connector: dashboard first, one menu per
+         area, operations wizard, logs, reports and configuration last. -->
     <menuitem id="menu_mkt_root" name="Marketplaces" sequence="45"
               web_icon="mkt_hub,static/description/icon.png"
               groups="group_mkt_user"/>
-    <menuitem id="menu_mkt_orders" name="Pedidos" parent="menu_mkt_root" sequence="10" action="action_mkt_order"/>
-    <menuitem id="menu_mkt_offers" name="Ofertas" parent="menu_mkt_root" sequence="20" action="action_mkt_offer"/>
-    <menuitem id="menu_mkt_offer_imports" name="Envíos de ofertas" parent="menu_mkt_root" sequence="30"
+    <menuitem id="menu_mkt_dashboard" name="Tablero" parent="menu_mkt_root" sequence="5"
+              action="action_mkt_dashboard"/>
+
+    <menuitem id="menu_mkt_orders_top" name="Pedidos" parent="menu_mkt_root" sequence="10"/>
+    <menuitem id="menu_mkt_orders" name="Pedidos" parent="menu_mkt_orders_top" sequence="10" action="action_mkt_order"/>
+    <menuitem id="menu_mkt_orders_to_accept" name="Por aceptar" parent="menu_mkt_orders_top" sequence="20"
+              action="action_mkt_order_to_accept"/>
+
+    <menuitem id="menu_mkt_offers_top" name="Ofertas" parent="menu_mkt_root" sequence="20"/>
+    <menuitem id="menu_mkt_offers" name="Ofertas" parent="menu_mkt_offers_top" sequence="10" action="action_mkt_offer"/>
+    <menuitem id="menu_mkt_offer_imports" name="Envíos de ofertas" parent="menu_mkt_offers_top" sequence="20"
               action="action_mkt_offer_import"/>
+
+    <menuitem id="menu_mkt_operations" name="Operaciones…" parent="menu_mkt_root" sequence="50"
+              action="action_mkt_operation_wizard"/>
+
+    <menuitem id="menu_mkt_log_top" name="Bitácora" parent="menu_mkt_root" sequence="60"/>
+    <menuitem id="menu_mkt_log" name="Llamadas API" parent="menu_mkt_log_top" sequence="10"
+              action="action_mkt_log"/>
+    <menuitem id="menu_mkt_log_errors" name="Solo errores" parent="menu_mkt_log_top" sequence="20"
+              action="action_mkt_log_errors"/>
+
+    <menuitem id="menu_mkt_reports" name="Reportes" parent="menu_mkt_root" sequence="70"/>
+    <menuitem id="menu_mkt_kpi" name="KPI por mes y por API" parent="menu_mkt_reports" sequence="10"
+              action="action_mkt_kpi"/>
+
     <menuitem id="menu_mkt_config" name="Configuración" parent="menu_mkt_root" sequence="90"/>
     <menuitem id="menu_mkt_channels" name="Canales" parent="menu_mkt_config" sequence="10"
               action="action_mkt_channel" groups="group_mkt_manager"/>
     <menuitem id="menu_mkt_product_map" name="Ligado de SKU" parent="menu_mkt_config" sequence="20"
               action="action_mkt_product_map"/>
-    <menuitem id="menu_mkt_log" name="Bitácora de APIs" parent="menu_mkt_config" sequence="30"
-              action="action_mkt_log"/>
 </odoo>

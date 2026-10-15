@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_mkt_operation_wizard_form" model="ir.ui.view">
+        <field name="name">mkt.operation.wizard.form</field>
+        <field name="model">mkt.operation.wizard</field>
+        <field name="arch" type="xml">
+            <form>
+                <group>
+                    <group string="1. Canal y operación">
+                        <field name="channel_id" options="{'no_create': True, 'no_open': True}"/>
+                        <field name="operation"/>
+                        <field name="is_order_operation" invisible="1"/>
+                        <field name="order_id" options="{'no_create': True}"
+                               invisible="not is_order_operation" required="is_order_operation"/>
+                    </group>
+                    <group string="2. Qué se va a llamar" invisible="not operation">
+                        <field name="calls_api"/>
+                        <field name="api_code" invisible="not calls_api"/>
+                        <field name="integration" invisible="not calls_api"/>
+                        <field name="estimate"/>
+                    </group>
+                </group>
+                <group invisible="not operation">
+                    <field name="description" nolabel="1" colspan="2" class="text-muted"/>
+                </group>
+                <separator string="3. Candados (se revisan antes de llamar)" invisible="not operation"/>
+                <field name="checks_html" nolabel="1" invisible="not operation"/>
+                <field name="blocked" invisible="1"/>
+                <div class="alert alert-danger mt-2" role="alert" invisible="not operation or not blocked">
+                    Hay un candado cerrado (❌): la operación no se ejecutará.
+                </div>
+                <group invisible="not calls_api or blocked">
+                    <field name="authorize"/>
+                </group>
+                <footer>
+                    <button name="action_run" type="object" string="Ejecutar" class="btn-primary"
+                            invisible="blocked or (calls_api and not authorize)"/>
+                    <button string="Cancelar" class="btn-secondary" special="cancel"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+
+    <record id="action_mkt_operation_wizard" model="ir.actions.act_window">
+        <field name="name">Operaciones</field>
+        <field name="res_model">mkt.operation.wizard</field>
+        <field name="view_mode">form</field>
+        <field name="target">new</field>
+    </record>
+</odoo>

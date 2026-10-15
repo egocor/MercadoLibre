@@ -10,6 +10,11 @@ _logger = logging.getLogger(__name__)
 # previous import was running are not missed. Upserts make re-reads harmless.
 IMPORT_OVERLAP = timedelta(minutes=10)
 
+# KPI annex of the Liverpool manuals: at least 99 % of the calls without
+# error, measured per month and per type of integration.
+KPI_TARGET = 99.0
+KPI_INTEGRATIONS = ("orders", "offers", "invoices")
+
 
 class MktChannel(models.Model):
     """One marketplace account. Adapters (mkt_liverpool, ...) add their
@@ -62,6 +67,60 @@ class MktChannel(models.Model):
     order_new_count = fields.Integer(compute="_compute_order_counts")
     order_error_count = fields.Integer(compute="_compute_order_counts")
     order_done_count = fields.Integer(compute="_compute_order_counts")
+    order_to_accept_count = fields.Integer(compute="_compute_order_counts")
+
+    # Dashboard
+    is_configured = fields.Boolean(string="Conectado", compute="_compute_dashboard_info")
+    environment_label = fields.Char(string="Ambiente", compute="_compute_dashboard_info")
+    kpi_target = fields.Float(compute="_compute_kpi")
+    kpi_orders_rate = fields.Float(string="KPI Pedidos", compute="_compute_kpi")
+    kpi_orders_calls = fields.Integer(compute="_compute_kpi")
+    kpi_orders_errors = fields.Integer(compute="_compute_kpi")
+    kpi_offers_rate = fields.Float(string="KPI Ofertas", compute="_compute_kpi")
+    kpi_offers_calls = fields.Integer(compute="_compute_kpi")
+    kpi_offers_errors = fields.Integer(compute="_compute_kpi")
+    kpi_invoices_rate = fields.Float(string="KPI Facturas", compute="_compute_kpi")
+    kpi_invoices_calls = fields.Integer(compute="_compute_kpi")
+    kpi_invoices_errors = fields.Integer(compute="_compute_kpi")
+    log_error_month_count = fields.Integer(compute="_compute_kpi")
+
+    def _compute_dashboard_info(self):
+        for channel in self:
+            channel.is_configured = channel._adapter_is_configured()
+            channel.environment_label = channel._adapter_environment_label()
+
+    def _compute_kpi(self):
+        """Share of calls without error in the current month, per integration."""
+        groups = self.env["mkt.log"].sudo()._read_group(
+            [("channel_id", "in", self.ids), ("create_date", ">=", self._kpi_month_start())],
+            ["channel_id", "integration", "ok"],
+            ["__count"],
+        )
+        counts = {}
+        for channel, integration, ok, count in groups:
+            calls, errors = counts.get((channel.id, integration), (0, 0))
+            counts[(channel.id, integration)] = (calls + count, errors + (0 if ok else count))
+        for channel in self:
+            channel.kpi_target = KPI_TARGET
+            month_errors = 0
+            for integration in KPI_INTEGRATIONS:
+                calls, errors = counts.get((channel.id, integration), (0, 0))
+                channel[f"kpi_{integration}_calls"] = calls
+                channel[f"kpi_{integration}_errors"] = errors
+                channel[f"kpi_{integration}_rate"] = 100.0 * (calls - errors) / calls if calls else 0.0
+                month_errors += errors
+            channel.log_error_month_count = month_errors
+
+    @api.model
+    def _kpi_month_start(self):
+        return fields.Datetime.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+
+    def _kpi_after_error(self, integration):
+        """KPI of the month if the next call of ``integration`` failed."""
+        self.ensure_one()
+        calls = self[f"kpi_{integration}_calls"] + 1
+        errors = self[f"kpi_{integration}_errors"] + 1
+        return 100.0 * (calls - errors) / calls
 
     def _compute_order_counts(self):
         groups = self.env["mkt.order"]._read_group(
@@ -72,6 +131,12 @@ class MktChannel(models.Model):
             channel.order_new_count = counts.get((channel.id, "new"), 0)
             channel.order_error_count = counts.get((channel.id, "error"), 0)
             channel.order_done_count = counts.get((channel.id, "done"), 0)
+        groups = self.env["mkt.order"]._read_group(
+            [("channel_id", "in", self.ids), ("to_accept", "=", True)], ["channel_id"], ["__count"]
+        )
+        to_accept = {channel.id: count for channel, count in groups}
+        for channel in self:
+            channel.order_to_accept_count = to_accept.get(channel.id, 0)
 
     # ------------------------------------------------------------------
     # Adapter contract
@@ -136,6 +201,31 @@ class MktChannel(models.Model):
     def _adapter_test_connection(self):
         raise UserError(self.env._("El marketplace %s no tiene prueba de conexión.", self.backend))
 
+    def _adapter_is_configured(self):
+        """True when the channel has what it needs to call the marketplace."""
+        return False
+
+    def _adapter_environment_label(self):
+        return False
+
+    def _adapter_log_integration(self, operation):
+        """Integration ("orders", "offers", "invoices" or "other") of a logged call."""
+        return "other"
+
+    def _adapter_operation_api(self, operation):
+        """Marketplace API code used by an operation of the operations wizard."""
+        return False
+
+    def _adapter_order_checks(self, order, operation):
+        """Marketplace rules checked on the saved order data before an order
+        operation of the wizard: [(level, message)]."""
+        return []
+
+    def _adapter_operation_checks(self, operation):
+        """Extra checks before running ``operation`` in the operations wizard:
+        [(level, message)], level "ok", "block", "warning" or "info"."""
+        return []
+
     # ------------------------------------------------------------------
     # Actions
     # ------------------------------------------------------------------
@@ -161,6 +251,37 @@ class MktChannel(models.Model):
         action = self.env["ir.actions.act_window"]._for_xml_id("mkt_hub.action_mkt_order")
         action["domain"] = [("channel_id", "in", self.ids)]
         action["context"] = {"default_channel_id": self[:1].id}
+        return action
+
+    def action_view_orders_to_accept(self):
+        action = self.action_view_orders()
+        action["context"] = dict(action["context"], search_default_to_accept=1)
+        return action
+
+    def action_view_orders_error(self):
+        action = self.action_view_orders()
+        action["context"] = dict(action["context"], search_default_error=1)
+        return action
+
+    def action_open_operations(self):
+        """Operations wizard, optionally with an operation already chosen."""
+        self.ensure_one()
+        action = self.env["ir.actions.act_window"]._for_xml_id("mkt_hub.action_mkt_operation_wizard")
+        action["context"] = {
+            "default_channel_id": self.id,
+            "default_operation": self.env.context.get("mkt_operation") or False,
+        }
+        return action
+
+    def action_view_log(self):
+        action = self.env["ir.actions.act_window"]._for_xml_id("mkt_hub.action_mkt_log")
+        action["domain"] = [("channel_id", "in", self.ids)]
+        context = {"search_default_this_month": 1}
+        if self.env.context.get("mkt_log_errors"):
+            context["search_default_failed"] = 1
+        if self.env.context.get("mkt_log_integration"):
+            context[f"search_default_{self.env.context['mkt_log_integration']}"] = 1
+        action["context"] = context
         return action
 
     def _import_orders(self):

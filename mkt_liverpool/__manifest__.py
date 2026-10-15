@@ -1,6 +1,6 @@
 {
     "name": "Marketplace Hub - Liverpool",
-    "version": "19.0.0.5.0",
+    "version": "19.0.0.7.0",
     "summary": "Conector de Liverpool Marketplace (Entrada Única) para el hub",
     "description": """
 Adaptador de Liverpool para el Marketplace Hub.

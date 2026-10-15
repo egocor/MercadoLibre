@@ -244,6 +244,57 @@ class MktOrder(models.Model):
         return True
 
     # ------------------------------------------------------------------
+    # Operations wizard
+    # ------------------------------------------------------------------
+    def action_open_operations(self):
+        """The order buttons that call the marketplace open the operations
+        wizard: it shows the checks and asks for the authorization."""
+        self.ensure_one()
+        action = self.env["ir.actions.act_window"]._for_xml_id("mkt_hub.action_mkt_operation_wizard")
+        action["context"] = {
+            "default_channel_id": self.channel_id.id,
+            "default_order_id": self.id,
+            "default_operation": self.env.context.get("mkt_operation"),
+        }
+        return action
+
+    def _operation_checks(self, operation):
+        """Checks made in Odoo, without calling the marketplace, before an
+        order operation: [(level, message)] as in the operations wizard."""
+        self.ensure_one()
+        env_ = self.env
+        checks = []
+
+        def check(ok, message):
+            checks.append(("ok" if ok else "block", message))
+
+        if operation in ("send_packages", "accept_order"):
+            check(self.to_accept, env_._("Pedido por aceptar (estado guardado: %s).", self.mkt_state or "-"))
+            check(self.sale_order_id, env_._("Pedido de venta creado: %s.", self.sale_order_id.name or "no"))
+            incomplete = self.package_ids.filtered(lambda p: not (p.length and p.width and p.height and p.weight > 0))
+            check(self.package_ids and not incomplete, env_._(
+                "Paquetes con medidas y peso completos: %(ok)s de %(total)s.",
+                ok=len(self.package_ids - incomplete), total=len(self.package_ids),
+            ))
+        if operation == "send_packages" and self.packages_sent_date:
+            checks.append(("info", env_._("Los paquetes ya se enviaron el %s; se mandarán otra vez.", self.packages_sent_date)))
+        if operation == "accept_order":
+            check(self.packages_sent_date, env_._(
+                "Paquetes enviados antes de aceptar (si no, el marketplace usa medidas por omisión y ya no "
+                "genera guías)."
+            ))
+        if operation == "fetch_documents":
+            check(self.accepted_date, env_._("Pedido aceptado (las guías se generan después)."))
+        if operation == "fetch_labels":
+            documents = self._label_documents()
+            check(documents, env_._(
+                "Guías encontradas en \"Consultar documentos\": %s.",
+                ", ".join(doc["code"] for doc in documents) or "ninguna",
+            ))
+        checks += self.channel_id._adapter_order_checks(self, operation)
+        return checks
+
+    # ------------------------------------------------------------------
     # Accept
     # ------------------------------------------------------------------
     def action_accept(self):

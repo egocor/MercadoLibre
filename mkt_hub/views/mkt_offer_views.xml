@@ -177,18 +177,14 @@
                         <button name="action_review_offers" type="object" string="Revisar ofertas"
                                 class="btn-secondary"
                                 help="Cuenta qué se mandaría y marca los problemas. No llama al marketplace."/>
-                        <button name="action_push_offers" type="object" string="Enviar cambios de ofertas"
-                                class="btn-primary"
-                                confirm="Se enviará un archivo al marketplace con las ofertas nuevas y los cambios. ¿Continuar?"/>
-                        <button name="action_check_offer_imports" type="object" string="Revisar estatus de envíos"
-                                class="btn-secondary"
-                                confirm="Se consultará en el marketplace el estatus de los envíos pendientes. ¿Continuar?"/>
-                        <button name="action_fetch_offer_reports" type="object" string="Consultar reportes de errores"
-                                class="btn-secondary"
-                                confirm="Se descargará del marketplace el reporte de errores de los envíos que lo tienen. ¿Continuar?"/>
-                        <button name="action_reconcile_offers" type="object" string="Conciliar ofertas"
-                                class="btn-secondary"
-                                confirm="Se consultarán todas las ofertas publicadas en el marketplace. ¿Continuar?"/>
+                        <button name="action_open_operations" type="object" string="Enviar cambios de ofertas"
+                                class="btn-primary" context="{'mkt_operation': 'push_offers'}"/>
+                        <button name="action_open_operations" type="object" string="Revisar estatus de envíos"
+                                class="btn-secondary" context="{'mkt_operation': 'check_offer_imports'}"/>
+                        <button name="action_open_operations" type="object" string="Consultar reportes de errores"
+                                class="btn-secondary" context="{'mkt_operation': 'fetch_offer_reports'}"/>
+                        <button name="action_open_operations" type="object" string="Conciliar ofertas"
+                                class="btn-secondary" context="{'mkt_operation': 'reconcile_offers'}"/>
                     </div>
                     <group>
                         <group string="Precio">

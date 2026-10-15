@@ -10,6 +10,43 @@
                     <field name="invoice_request_open_count" widget="statinfo" string="Facturas por atender"/>
                 </button>
             </div>
+            <page name="offers" position="after">
+                <page string="Facturas" name="invoices">
+                    <div class="d-flex flex-wrap gap-2 mb-3">
+                        <button name="action_view_invoice_requests" type="object" string="Ver solicitudes de factura"
+                                class="btn-secondary"/>
+                    </div>
+                    <group>
+                        <group string="Solicitudes">
+                            <field name="invoice_request_open_count" string="Por atender"/>
+                            <field name="invoice_request_due_count" string="Vencen en 24 h o ya vencidas"/>
+                        </group>
+                    </group>
+                </page>
+            </page>
+        </field>
+    </record>
+
+    <record id="view_mkt_channel_kanban_dashboard_cfdi" model="ir.ui.view">
+        <field name="name">mkt.channel.kanban.dashboard.cfdi</field>
+        <field name="model">mkt.channel</field>
+        <field name="inherit_id" ref="mkt_hub.view_mkt_channel_kanban_dashboard"/>
+        <field name="arch" type="xml">
+            <xpath expr="//table[@name='pending']/tbody" position="inside">
+                <tr>
+                    <td>Facturas por atender</td>
+                    <td class="text-end">
+                        <a type="object" name="action_view_invoice_requests"><field name="invoice_request_open_count"/></a>
+                    </td>
+                </tr>
+                <tr>
+                    <td>Facturas que vencen en 24 h</td>
+                    <td class="text-end">
+                        <a type="object" name="action_view_invoice_requests"
+                           t-att-class="record.invoice_request_due_count.raw_value ? 'text-danger fw-bold' : ''"><field name="invoice_request_due_count"/></a>
+                    </td>
+                </tr>
+            </xpath>
         </field>
     </record>
 </odoo>

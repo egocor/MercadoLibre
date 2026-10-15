@@ -1,5 +1,6 @@
 import csv
 import io
+import json
 import logging
 import mimetypes
 import time
@@ -24,12 +25,19 @@ LIVERPOOL_URLS = {
 # Liverpool answers 406 to "Accept: application/json" on these endpoints.
 ACCEPT_PRIVATE_V1 = "application/vnd.private.api.v1+json"
 PAGE_SIZE = 100  # maximum allowed by EUREM-11
+# Longest response kept in the log (QA evidence); a full EUREM-11 page fits.
+LOG_TEXT_LIMIT = 200000
 # EUREM-73 label codes: "Etiqueta de Envío", "Etiqueta Click and Collect"
 # and "Etiqueta Plan". EUREM-72 tells which ones an order has.
 LABEL_DOCUMENT_CODES = ("Guia", "LABEL_CC", "LABEL_PLAN")
 
 # Softline parcel limits from the orders manual (EUREM-31).
 PACKAGE_LIMITS = {"weight": 35, "height": 100, "length": 120, "width": 100}
+# EUREM-11 "shipping_tracking_state" once the label exists (manual, Consulta
+# de pedidos): before that EUREM-72 has no label to list.
+LABEL_READY_STATES = ("GENERATED", "DOWNLOADED")
+# Label document code per shipping type (manual, Descarga de documentos).
+LABEL_CODE_BY_SHIPPING = {"Home": "Guia", "clickcollect": "LABEL_CC"}
 
 # Offers manual (AO V2.0): characters refused in the fields, rate limit and
 # how the hub keys map to the columns of the import file.
@@ -64,6 +72,23 @@ INVOICE_STATUS = {
     "SENT": "sent",
     "CANCELLED": "cancelled",
 }
+
+# API used by each operation of the operations wizard.
+OPERATION_APIS = {
+    "test_connection": "EUREM-11",
+    "import_orders": "EUREM-11",
+    "push_offers": "EUOFER-01",
+    "check_offer_imports": "EUOFER-02",
+    "fetch_offer_reports": "EUOFER-03",
+    "reconcile_offers": "EUOFER-21",
+    "send_packages": "EUREM-31",
+    "accept_order": "EUREM-21",
+    "fetch_documents": "EUREM-72",
+    "fetch_labels": "EUREM-73",
+}
+# The manuals' annex measures the KPI "por cada tipo de integración": the
+# prefix of the API code tells which one a call belongs to.
+INTEGRATION_PREFIXES = (("EUREM", "orders"), ("EUOFER", "offers"), ("EUFAC", "invoices"))
 
 # States in which the seller still has something to do with the order.
 IMPORTABLE_STATES = {"WAITING_ACCEPTANCE", "SHIPPING", "SHIPPED", "TO_COLLECT", "RECEIVED"}
@@ -114,12 +139,13 @@ class MktChannel(models.Model):
         if accept:
             headers["Accept"] = accept
         started = time.monotonic()
-        status, message = 0, False
+        status, message, response_body = 0, False, False
         try:
             response = requests.request(method, url, params=params, headers=headers, timeout=60, **kwargs)
             status = response.status_code
             if not response.ok:
                 message = response.text[:2000]
+            response_body = self._lv_log_response(response)
             return response
         except requests.RequestException as e:
             message = str(e)
@@ -134,7 +160,39 @@ class MktChannel(models.Model):
                 ok=200 <= status < 300,
                 duration_ms=int((time.monotonic() - started) * 1000),
                 message=message,
+                request_headers=json.dumps(self._lv_log_headers(headers, kwargs), indent=2),
+                request_body=self._lv_log_body(kwargs),
+                response_body=response_body,
             )
+
+    @staticmethod
+    def _lv_log_headers(headers, kwargs):
+        logged = {key: ("{{APIKEY}}" if key.lower() == "apikey" else value) for key, value in headers.items()}
+        if "json" in kwargs:
+            logged["Content-Type"] = "application/json"
+        return logged
+
+    def _lv_log_body(self, kwargs):
+        if kwargs.get("json") is not None:
+            return json.dumps(kwargs["json"], indent=2, ensure_ascii=False)
+        lines = [f"{key}={value}" for key, value in (kwargs.get("data") or {}).items()]
+        for key, (filename, content, mimetype) in (kwargs.get("files") or {}).items():
+            lines.append(f"{key}=@{filename} ({mimetype}, {len(content)} bytes)")
+        return "\n".join(lines) or False
+
+    def _lv_log_response(self, response):
+        content_type = response.headers.get("Content-Type") or ""
+        if "json" in content_type or content_type.startswith("text/"):
+            try:
+                text = json.dumps(response.json(), indent=2, ensure_ascii=False)
+            except ValueError:
+                text = response.text
+            if len(text) > LOG_TEXT_LIMIT:
+                text = text[: LOG_TEXT_LIMIT] + "\n… (recortado)"
+            return text or False
+        if not response.content:
+            return False
+        return self.env._("[archivo %(type)s, %(size)s bytes]", type=content_type or "-", size=len(response.content))
 
     def _lv_json(self, response):
         if not response.ok:
@@ -146,6 +204,39 @@ class MktChannel(models.Model):
     @staticmethod
     def _lv_date(value):
         return value.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    # ------------------------------------------------------------------
+    # Dashboard and operations wizard
+    # ------------------------------------------------------------------
+    def _adapter_is_configured(self):
+        if self.backend != "liverpool":
+            return super()._adapter_is_configured()
+        return bool(self.sudo().lv_api_key and self.lv_shop_id and self.lv_base_url)
+
+    def _adapter_environment_label(self):
+        if self.backend != "liverpool":
+            return super()._adapter_environment_label()
+        environment = dict(self._fields["lv_environment"].selection).get(self.lv_environment, "")
+        return self.env._("Liverpool %(env)s · tienda %(shop)s", env=environment, shop=self.lv_shop_id or "-")
+
+    def _adapter_log_integration(self, operation):
+        if self.backend != "liverpool":
+            return super()._adapter_log_integration(operation)
+        code = (operation or "").upper()
+        return next((integration for prefix, integration in INTEGRATION_PREFIXES if code.startswith(prefix)), "other")
+
+    def _adapter_operation_api(self, operation):
+        if self.backend != "liverpool":
+            return super()._adapter_operation_api(operation)
+        return OPERATION_APIS.get(operation, False)
+
+    def _adapter_operation_checks(self, operation):
+        checks = super()._adapter_operation_checks(operation)
+        if self.backend != "liverpool" or operation not in OPERATION_APIS:
+            return checks
+        if self.lv_environment == "prod":
+            checks.append(("warning", self.env._("Ambiente de PRODUCCIÓN de Liverpool.")))
+        return checks
 
     # ------------------------------------------------------------------
     # Adapter
@@ -178,6 +269,83 @@ class MktChannel(models.Model):
         if len(orders) != 1:
             raise UserError(self.env._("Liverpool no devolvió el pedido %s.", commercial_id))
         return orders[0]
+
+    @staticmethod
+    def _lv_line_field(line, code):
+        return next((f.get("value") for f in line.get("order_line_additional_fields") or [] if f.get("code") == code), None)
+
+    def _lv_order_problems(self, raw):
+        """Manual rules for EUREM-31 and EUREM-21, on an EUREM-11 order:
+        only WAITING_ACCEPTANCE, never Fulfillment, and Big Ticket needs
+        bultos/peso con empaque/modelo, which this connector does not send."""
+        env_ = self.env
+        problems = []
+        if raw.get("order_state") != "WAITING_ACCEPTANCE":
+            problems.append(env_._("El pedido está en %s, no en WAITING_ACCEPTANCE.", raw.get("order_state")))
+        center = ((raw.get("fulfillment") or {}).get("center") or {}).get("code")
+        if center != "DEFAULT":
+            problems.append(env_._("Pedido Fulfillment (centro %s): no se acepta.", center))
+        lines = raw.get("order_lines") or []
+        if not lines:
+            problems.append(env_._("El pedido no trae líneas."))
+        for line in lines:
+            if line.get("order_line_state") != "WAITING_ACCEPTANCE":
+                problems.append(env_._(
+                    "La línea %(line)s está en %(state)s.", line=line.get("order_line_id"), state=line.get("order_line_state")
+                ))
+            kind = self._lv_line_field(line, "tipo-articulo")
+            if kind != "Soft Line":
+                problems.append(env_._(
+                    "La línea %(line)s es \"%(kind)s\", no Soft Line: Big Ticket pide bultos, peso con empaque y "
+                    "modelo.", line=line.get("order_line_id"), kind=kind or "sin tipo",
+                ))
+        declared = sum(line.get("price") or 0 for line in lines)
+        if declared <= 0 or declared != int(declared):
+            problems.append(env_._("El valor declarado (%s) no es un entero mayor a 0.", declared))
+        return problems
+
+    def _adapter_order_checks(self, order, operation):
+        checks = super()._adapter_order_checks(order, operation)
+        if self.backend != "liverpool":
+            return checks
+        env_ = self.env
+        raw = json.loads(order.payload or "{}")
+        fresh = env_._("Justo antes de llamar se vuelve a consultar el pedido con EUREM-11 y se revisa otra vez.")
+        if operation in ("send_packages", "accept_order"):
+            problems = self._lv_order_problems(raw)
+            checks += [("block", problem) for problem in problems]
+            if not problems:
+                checks.append(("ok", env_._(
+                    "Reglas del manual con los datos guardados: WAITING_ACCEPTANCE, no Fulfillment, solo Soft Line, "
+                    "valor declarado entero (%s).", int(sum(l.get("price") or 0 for l in raw.get("order_lines") or [])),
+                )))
+            if order.package_ids:
+                try:
+                    values = self._lv_package_values(order)
+                    checks.append(("ok", env_._(
+                        "Medidas en enteros y dentro de límites (35 kg, 100×120×100 cm): %s paquete(s).",
+                        len(values["weight"]),
+                    )))
+                except UserError as e:
+                    checks.append(("block", str(e)))
+            if operation == "accept_order":
+                line_ids = {line.get("order_line_id") for line in raw.get("order_lines") or []}
+                sale_refs = set(order.sale_order_id.order_line.mapped("mkt_line_ref")) - {False}
+                checks.append(("ok" if line_ids and line_ids == sale_refs else "block", env_._(
+                    "Se aceptan TODAS las líneas (%s): una línea que falte se rechaza.", ", ".join(sorted(line_ids)),
+                )))
+            checks.append(("info", fresh))
+        elif operation == "fetch_documents":
+            shipping = raw.get("shipping_type_code")
+            checks.append(("info", env_._(
+                "Guía guardada: %(state)s. Si EUREM-11 no la da como GENERATED o DOWNLOADED, no se llama a EUREM-72.",
+                state=raw.get("shipping_tracking_state") or "-",
+            )))
+            checks.append(("info", env_._(
+                "Tipo de envío %(type)s: se espera el documento %(code)s.",
+                type=shipping or "-", code=LABEL_CODE_BY_SHIPPING.get(shipping, "-"),
+            )))
+        return checks
 
     def _lv_package_values(self, order):
         """Parcel measures for EUREM-31. The manual: "deben ser forzosamente
@@ -230,10 +398,10 @@ class MktChannel(models.Model):
             return super()._adapter_send_packages(order)
         values = self._lv_package_values(order)  # validate before any call
         raw = self._lv_get_order(order.external_id)
-        if raw.get("order_state") != "WAITING_ACCEPTANCE":
-            raise UserError(
-                self.env._("En Liverpool el pedido ya está en %s; no se enviaron los paquetes.", raw.get("order_state"))
-            )
+        self.env["mkt.order"]._upsert_from_raw(self, raw)
+        problems = self._lv_order_problems(raw)
+        if problems:
+            raise UserError(self.env._("No se enviaron los paquetes: %s", " ".join(problems)))
         body = self._lv_package_fields(values, raw)
         response = self._lv_request(
             "PUT",
@@ -253,6 +421,13 @@ class MktChannel(models.Model):
         of the document from here and download it with EUREM-73."""
         if self.backend != "liverpool":
             return super()._adapter_fetch_documents(order)
+        raw = self._lv_get_order(order.external_id)
+        self.env["mkt.order"]._upsert_from_raw(self, raw)
+        if raw.get("shipping_tracking_state") not in LABEL_READY_STATES:
+            raise UserError(self.env._(
+                "Liverpool todavía no genera la guía (estado %s); no se consultaron los documentos. Intenta más tarde.",
+                raw.get("shipping_tracking_state") or "-",
+            ))
         data = self._lv_json(
             self._lv_request(
                 "GET",
@@ -317,10 +492,9 @@ class MktChannel(models.Model):
             return super()._adapter_accept_order(order)
         raw = self._lv_get_order(order.external_id)
         self.env["mkt.order"]._upsert_from_raw(self, raw)
-        if raw.get("order_state") != "WAITING_ACCEPTANCE":
-            raise UserError(
-                self.env._("En Liverpool el pedido ya está en %s; no se envió la aceptación.", raw.get("order_state"))
-            )
+        problems = self._lv_order_problems(raw)
+        if problems:
+            raise UserError(self.env._("No se envió la aceptación: %s", " ".join(problems)))
         line_ids = [line["order_line_id"] for line in raw.get("order_lines") or []]
         sale_refs = set(order.sale_order_id.order_line.mapped("mkt_line_ref"))
         if not line_ids or set(line_ids) != sale_refs:

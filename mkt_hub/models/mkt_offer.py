@@ -49,13 +49,32 @@ class MktChannel(models.Model):
     offer_import_ids = fields.One2many("mkt.offer.import", "channel_id")
     offer_import_count = fields.Integer(compute="_compute_offer_import_count")
 
+    offer_error_count = fields.Integer(compute="_compute_offer_import_count")
+    offer_import_pending_count = fields.Integer(compute="_compute_offer_import_count")
+    offer_import_report_count = fields.Integer(compute="_compute_offer_import_count")
+
     def _compute_offer_import_count(self):
         groups = self.env["mkt.offer.import"]._read_group(
-            [("channel_id", "in", self.ids)], ["channel_id"], ["__count"]
+            [("channel_id", "in", self.ids)], ["channel_id", "state"], ["__count"]
         )
-        counts = {channel.id: count for channel, count in groups}
+        counts = {}
+        for channel, state, count in groups:
+            counts[(channel.id, state)] = count
+            counts[channel.id] = counts.get(channel.id, 0) + count
+        groups = self.env["mkt.product.map"]._read_group(
+            [("channel_id", "in", self.ids), ("offer_state", "=", "error")], ["channel_id"], ["__count"]
+        )
+        errors = {channel.id: count for channel, count in groups}
         for channel in self:
             channel.offer_import_count = counts.get(channel.id, 0)
+            channel.offer_import_pending_count = counts.get((channel.id, "sent"), 0)
+            channel.offer_import_report_count = counts.get((channel.id, "to_report"), 0)
+            channel.offer_error_count = errors.get(channel.id, 0)
+
+    def action_view_offers_error(self):
+        action = self.action_view_offers()
+        action["context"] = dict(action["context"], search_default_with_problem=1)
+        return action
 
     # ------------------------------------------------------------------
     # Adapter contract (offers)

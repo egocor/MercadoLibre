@@ -24,12 +24,18 @@
         <field name="arch" type="xml">
             <form>
                 <header>
-                    <button name="action_import_orders" type="object" string="Importar pedidos" class="btn-primary"/>
+                    <button name="action_open_operations" type="object" string="Operaciones…" class="btn-primary"/>
+                    <button name="action_open_operations" type="object" string="Importar pedidos"
+                            context="{'mkt_operation': 'import_orders'}"/>
                     <button name="action_process_orders" type="object" string="Reprocesar pendientes"/>
-                    <button name="action_test_connection" type="object" string="Probar conexión"/>
+                    <button name="action_open_operations" type="object" string="Probar conexión"
+                            context="{'mkt_operation': 'test_connection'}"/>
                 </header>
                 <sheet>
                     <div class="oe_button_box" name="button_box">
+                        <button name="action_view_log" type="object" class="oe_stat_button" icon="fa-list-alt">
+                            <field name="log_error_month_count" widget="statinfo" string="Errores del mes"/>
+                        </button>
                         <button name="action_view_orders" type="object" class="oe_stat_button" icon="fa-shopping-cart">
                             <field name="order_done_count" widget="statinfo" string="Pedidos creados"/>
                         </button>
@@ -53,6 +59,18 @@
                             <field name="warehouse_id"/>
                             <field name="team_id"/>
                             <field name="user_id"/>
+                        </group>
+                    </group>
+                    <group string="KPI del mes (llamadas sin error)" name="kpi">
+                        <group>
+                            <field name="kpi_orders_rate" string="Pedidos (%)" invisible="not kpi_orders_calls"/>
+                            <field name="kpi_offers_rate" string="Ofertas (%)" invisible="not kpi_offers_calls"/>
+                            <field name="kpi_invoices_rate" string="Facturas (%)" invisible="not kpi_invoices_calls"/>
+                        </group>
+                        <group>
+                            <field name="kpi_orders_calls" string="Llamadas de pedidos"/>
+                            <field name="kpi_offers_calls" string="Llamadas de ofertas"/>
+                            <field name="kpi_invoices_calls" string="Llamadas de facturas"/>
                         </group>
                     </group>
                     <notebook>

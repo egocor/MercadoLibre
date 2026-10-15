@@ -1,0 +1,138 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Dashboard: one card per channel, like the Shopify connector's stores -->
+    <record id="view_mkt_channel_kanban_dashboard" model="ir.ui.view">
+        <field name="name">mkt.channel.kanban.dashboard</field>
+        <field name="model">mkt.channel</field>
+        <field name="priority">20</field>
+        <field name="arch" type="xml">
+            <kanban create="0" class="o_kanban_dashboard" can_open="0">
+                <field name="active"/>
+                <field name="is_configured"/>
+                <field name="kpi_target"/>
+                <field name="kpi_orders_rate"/>
+                <field name="kpi_orders_calls"/>
+                <field name="kpi_orders_errors"/>
+                <field name="kpi_offers_rate"/>
+                <field name="kpi_offers_calls"/>
+                <field name="kpi_offers_errors"/>
+                <field name="kpi_invoices_rate"/>
+                <field name="kpi_invoices_calls"/>
+                <field name="kpi_invoices_errors"/>
+                <field name="log_error_month_count"/>
+                <templates>
+                    <t t-name="card">
+                        <div class="d-flex justify-content-between align-items-start mb-2">
+                            <div>
+                                <h3 class="mb-0"><field name="name"/></h3>
+                                <span class="text-muted small"><field name="environment_label"/></span>
+                            </div>
+                            <div class="d-flex gap-1 flex-wrap justify-content-end">
+                                <span t-if="record.is_configured.raw_value" class="badge text-bg-success">Conectado</span>
+                                <span t-else="" class="badge text-bg-warning">Falta conexión</span>
+                                <span t-if="!record.active.raw_value" class="badge text-bg-secondary">Archivado</span>
+                            </div>
+                        </div>
+
+                        <div class="text-muted small fw-semibold mb-1">KPI del mes (llamadas sin error, meta <t t-out="record.kpi_target.raw_value"/> %)</div>
+                        <div class="row g-2 mb-3" name="kpi">
+                            <div class="col-4">
+                                <button type="object" name="action_view_log" class="btn btn-light w-100 p-2"
+                                        context="{'mkt_log_integration': 'orders'}">
+                                    <div class="small text-muted">Pedidos</div>
+                                    <div t-if="record.kpi_orders_calls.raw_value" class="fs-4 fw-bold"
+                                         t-att-class="record.kpi_orders_rate.raw_value &gt;= record.kpi_target.raw_value ? 'text-success' : 'text-danger'">
+                                        <t t-out="record.kpi_orders_rate.raw_value.toFixed(1)"/> %
+                                    </div>
+                                    <div t-else="" class="fs-4 fw-bold text-muted">—</div>
+                                    <div class="small text-muted">
+                                        <t t-out="record.kpi_orders_calls.raw_value"/> llamadas<t t-if="record.kpi_orders_errors.raw_value">, <span class="text-danger"><t t-out="record.kpi_orders_errors.raw_value"/> con error</span></t>
+                                    </div>
+                                </button>
+                            </div>
+                            <div class="col-4">
+                                <button type="object" name="action_view_log" class="btn btn-light w-100 p-2"
+                                        context="{'mkt_log_integration': 'offers'}">
+                                    <div class="small text-muted">Ofertas</div>
+                                    <div t-if="record.kpi_offers_calls.raw_value" class="fs-4 fw-bold"
+                                         t-att-class="record.kpi_offers_rate.raw_value &gt;= record.kpi_target.raw_value ? 'text-success' : 'text-danger'">
+                                        <t t-out="record.kpi_offers_rate.raw_value.toFixed(1)"/> %
+                                    </div>
+                                    <div t-else="" class="fs-4 fw-bold text-muted">—</div>
+                                    <div class="small text-muted">
+                                        <t t-out="record.kpi_offers_calls.raw_value"/> llamadas<t t-if="record.kpi_offers_errors.raw_value">, <span class="text-danger"><t t-out="record.kpi_offers_errors.raw_value"/> con error</span></t>
+                                    </div>
+                                </button>
+                            </div>
+                            <div class="col-4">
+                                <button type="object" name="action_view_log" class="btn btn-light w-100 p-2"
+                                        context="{'mkt_log_integration': 'invoices'}">
+                                    <div class="small text-muted">Facturas</div>
+                                    <div t-if="record.kpi_invoices_calls.raw_value" class="fs-4 fw-bold"
+                                         t-att-class="record.kpi_invoices_rate.raw_value &gt;= record.kpi_target.raw_value ? 'text-success' : 'text-danger'">
+                                        <t t-out="record.kpi_invoices_rate.raw_value.toFixed(1)"/> %
+                                    </div>
+                                    <div t-else="" class="fs-4 fw-bold text-muted">—</div>
+                                    <div class="small text-muted">
+                                        <t t-out="record.kpi_invoices_calls.raw_value"/> llamadas<t t-if="record.kpi_invoices_errors.raw_value">, <span class="text-danger"><t t-out="record.kpi_invoices_errors.raw_value"/> con error</span></t>
+                                    </div>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="text-muted small fw-semibold mb-1">Pendientes</div>
+                        <table class="table table-sm mb-3" name="pending">
+                            <tbody>
+                                <tr>
+                                    <td>Pedidos por aceptar</td>
+                                    <td class="text-end">
+                                        <a type="object" name="action_view_orders_to_accept"><field name="order_to_accept_count"/></a>
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>Pedidos con error</td>
+                                    <td class="text-end">
+                                        <a type="object" name="action_view_orders_error"
+                                           t-att-class="record.order_error_count.raw_value ? 'text-danger fw-bold' : ''"><field name="order_error_count"/></a>
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>Ofertas con problema</td>
+                                    <td class="text-end">
+                                        <a type="object" name="action_view_offers_error"
+                                           t-att-class="record.offer_error_count.raw_value ? 'text-danger fw-bold' : ''"><field name="offer_error_count"/></a>
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td>Envíos de ofertas esperando estatus</td>
+                                    <td class="text-end">
+                                        <a type="object" name="action_view_offer_imports"><field name="offer_import_pending_count"/></a>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+
+                        <div class="d-flex flex-wrap gap-2" name="buttons">
+                            <button type="object" name="action_open_operations" class="btn btn-primary">Operaciones…</button>
+                            <button type="object" name="action_view_log" class="btn btn-secondary">Bitácora</button>
+                            <button type="object" name="action_view_log" class="btn btn-secondary"
+                                    context="{'mkt_log_errors': True}">
+                                Errores<t t-if="record.log_error_month_count.raw_value"> (<t t-out="record.log_error_month_count.raw_value"/>)</t>
+                            </button>
+                            <a type="open" role="button" class="btn btn-link ms-auto" groups="mkt_hub.group_mkt_manager">Configurar</a>
+                        </div>
+                    </t>
+                </templates>
+            </kanban>
+        </field>
+    </record>
+
+    <record id="action_mkt_dashboard" model="ir.actions.act_window">
+        <field name="name">Tablero</field>
+        <field name="res_model">mkt.channel</field>
+        <field name="view_mode">kanban,form</field>
+        <field name="view_ids" eval="[Command.clear(),
+            Command.create({'view_mode': 'kanban', 'view_id': ref('view_mkt_channel_kanban_dashboard')}),
+            Command.create({'view_mode': 'form', 'view_id': ref('view_mkt_channel_form')})]"/>
+    </record>
+</odoo>

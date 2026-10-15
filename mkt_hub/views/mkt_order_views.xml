@@ -32,23 +32,24 @@
                 <header>
                     <button name="action_retry" type="object" string="Reintentar" class="btn-primary"
                             invisible="state not in ('new', 'error')"/>
-                    <button name="action_send_packages" type="object" string="Enviar paquetes" class="btn-primary"
-                            invisible="not to_accept or not package_ids or packages_sent_date"
-                            confirm="Se mandarán al marketplace las medidas, el peso y el número de guías de este pedido. ¿Continuar?"/>
+                    <!-- Calls to the marketplace go through the operations wizard (checks + authorization) -->
+                    <button name="action_open_operations" type="object" string="Enviar paquetes" class="btn-primary"
+                            context="{'mkt_operation': 'send_packages'}"
+                            invisible="not to_accept or not package_ids or packages_sent_date"/>
                     <button name="action_compute_packages" type="object" string="Calcular paquetes"
                             invisible="not to_accept or not sale_order_id"/>
-                    <button name="action_accept" type="object" string="Aceptar pedido" class="btn-primary"
-                            invisible="not to_accept or not sale_order_id or not packages_sent_date"
-                            confirm="Se le avisará al marketplace que surtes este pedido completo. No se puede deshacer. ¿Continuar?"/>
-                    <button name="action_fetch_documents" type="object" string="Consultar documentos"
-                            class="btn-primary" invisible="not accepted_date or label_documents"
-                            confirm="Se consultará en el marketplace qué documentos tiene este pedido. ¿Continuar?"/>
-                    <button name="action_fetch_labels" type="object" string="Descargar guías" class="btn-primary"
-                            invisible="not label_documents or labels_date"
-                            confirm="Se descargarán del marketplace las guías de este pedido. ¿Continuar?"/>
-                    <button name="action_fetch_labels" type="object" string="Volver a descargar guías"
-                            invisible="not labels_date"
-                            confirm="Se descargarán otra vez del marketplace las guías de este pedido. ¿Continuar?"/>
+                    <button name="action_open_operations" type="object" string="Aceptar pedido" class="btn-primary"
+                            context="{'mkt_operation': 'accept_order'}"
+                            invisible="not to_accept or not sale_order_id or not packages_sent_date"/>
+                    <button name="action_open_operations" type="object" string="Consultar documentos"
+                            context="{'mkt_operation': 'fetch_documents'}"
+                            class="btn-primary" invisible="not accepted_date or label_documents"/>
+                    <button name="action_open_operations" type="object" string="Descargar guías" class="btn-primary"
+                            context="{'mkt_operation': 'fetch_labels'}"
+                            invisible="not label_documents or labels_date"/>
+                    <button name="action_open_operations" type="object" string="Volver a descargar guías"
+                            context="{'mkt_operation': 'fetch_labels'}"
+                            invisible="not labels_date"/>
                     <field name="state" widget="statusbar" statusbar_visible="new,done"/>
                 </header>
                 <sheet>
@@ -132,8 +133,15 @@
         <field name="view_mode">list,form</field>
         <field name="help" type="html">
             <p class="o_view_nocontent_smiling_face">Todavía no hay pedidos importados</p>
-            <p>Abre un canal y presiona "Importar pedidos".</p>
+            <p>Usa "Operaciones…" y elige "Importar pedidos".</p>
         </field>
+    </record>
+
+    <record id="action_mkt_order_to_accept" model="ir.actions.act_window">
+        <field name="name">Pedidos por aceptar</field>
+        <field name="res_model">mkt.order</field>
+        <field name="view_mode">list,form</field>
+        <field name="context">{'search_default_to_accept': 1}</field>
     </record>
 
     <record id="action_mkt_order_process" model="ir.actions.server">

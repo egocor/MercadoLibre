@@ -99,6 +99,7 @@
         <field name="context">{'search_default_to_do': 1}</field>
     </record>
 
-    <menuitem id="menu_mkt_invoice_requests" name="Facturas" parent="mkt_hub.menu_mkt_root" sequence="25"
+    <menuitem id="menu_mkt_invoices_top" name="Facturas" parent="mkt_hub.menu_mkt_root" sequence="30"/>
+    <menuitem id="menu_mkt_invoice_requests" name="Solicitudes de factura" parent="menu_mkt_invoices_top" sequence="10"
               action="action_mkt_invoice_request"/>
 </odoo>
