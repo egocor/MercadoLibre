@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_mkt_operation_wizard_form_cfdi" model="ir.ui.view">
+        <field name="name">mkt.operation.wizard.form.cfdi</field>
+        <field name="model">mkt.operation.wizard</field>
+        <field name="inherit_id" ref="mkt_hub.view_mkt_operation_wizard_form"/>
+        <field name="arch" type="xml">
+            <field name="order_id" position="after">
+                <field name="invoice_order_ref" invisible="operation != 'fetch_invoice_requests'"
+                       placeholder="vacío = todas las pendientes"/>
+                <field name="invoice_request_id" options="{'no_create': True}"
+                       invisible="operation != 'send_invoice'" required="operation == 'send_invoice'"/>
+            </field>
+        </field>
+    </record>
+</odoo>

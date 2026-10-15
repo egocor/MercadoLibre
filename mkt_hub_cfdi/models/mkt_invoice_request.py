@@ -1,5 +1,8 @@
+import base64
 import json
 import re
+
+from lxml import etree
 
 from odoo import fields, models
 from odoo.exceptions import UserError
@@ -56,6 +59,7 @@ class MktInvoiceRequest(models.Model):
         [
             ("new", "Por facturar"),
             ("invoiced", "Factura preparada"),
+            ("sent", "Enviada, por confirmar"),
             ("closed", "Sin acción"),
             ("error", "Con error"),
         ],
@@ -67,6 +71,14 @@ class MktInvoiceRequest(models.Model):
     partner_id = fields.Many2one("res.partner", string="Cliente fiscal", readonly=True)
     move_id = fields.Many2one("account.move", string="Factura", readonly=True, copy=False)
     cfdi_state = fields.Selection(related="move_id.cmx_cfdi_state", string="Estado CFDI")
+
+    # Answer: the two files the marketplace forwards to the buyer.
+    pdf_file = fields.Binary(string="PDF", attachment=True, copy=False)
+    pdf_filename = fields.Char(string="Nombre del PDF", copy=False)
+    xml_file = fields.Binary(string="XML", attachment=True, copy=False)
+    xml_filename = fields.Char(string="Nombre del XML", copy=False)
+    response_sent_date = fields.Datetime(string="Factura enviada el", readonly=True, copy=False)
+    response_body = fields.Text(string="Respuesta del marketplace", readonly=True, copy=False)
 
     _external_uniq = models.Constraint(
         "UNIQUE(channel_id, external_id)",
@@ -106,6 +118,16 @@ class MktInvoiceRequest(models.Model):
         for request in self:
             if request.status not in OPEN_STATUSES:
                 request.write({"state": "closed", "message": False})
+                continue
+            if request._sent_not_confirmed():
+                request.state = "sent"
+                continue
+            if request.state == "sent":
+                # Queried again after sending and still waiting for an answer.
+                request.write({"state": "error", "message": self.env._(
+                    "Se envió la factura el %s, pero el marketplace la sigue mostrando como %s.",
+                    request.response_sent_date, request.mkt_status,
+                )})
                 continue
             if not request.move_id:
                 if request.state == "closed":
@@ -279,3 +301,125 @@ class MktInvoiceRequest(models.Model):
             customer_rank=1,
         )
         return Partner.create(vals)
+
+    # ------------------------------------------------------------------
+    # Answer (send the PDF and XML)
+    # ------------------------------------------------------------------
+    def _sent_not_confirmed(self):
+        """Sent and not queried since: the status on screen is the old one."""
+        self.ensure_one()
+        return bool(self.response_sent_date and (not self.last_sync_date or self.last_sync_date <= self.response_sent_date))
+
+    def _xml_uuid(self):
+        self.ensure_one()
+        root = etree.fromstring(base64.b64decode(self.xml_file))
+        stamps = root.xpath("//*[local-name()='TimbreFiscalDigital']")
+        return (stamps[0].get("UUID") or "").upper() if stamps else ""
+
+    def _send_checks(self):
+        """Checks made in Odoo before sending the files: [(level, message)]."""
+        self.ensure_one()
+        env_ = self.env
+        checks = []
+
+        def check(ok, message):
+            checks.append(("ok" if ok else "block", message))
+
+        check(self.status in OPEN_STATUSES, env_._(
+            "Estatus guardado Solicitada o Corrección (es: %s). Justo antes de enviar se vuelve a consultar.",
+            self.mkt_status or "-",
+        ))
+        check(not self._sent_not_confirmed(), env_._(
+            "Sin envío pendiente de confirmar (si ya se envió, primero consulta el estatus)."
+        ))
+        pdf = base64.b64decode(self.pdf_file) if self.pdf_file else b""
+        check(pdf.startswith(b"%PDF") and (self.pdf_filename or "").lower().endswith(".pdf"), env_._(
+            "PDF adjunto: %s.", self.pdf_filename or "falta",
+        ))
+        xml_ok = False
+        if self.xml_file and (self.xml_filename or "").lower().endswith(".xml"):
+            try:
+                uuid = self._xml_uuid()
+                xml_ok = True
+            except etree.XMLSyntaxError:
+                pass
+        check(xml_ok, env_._("XML adjunto y legible: %s.", self.xml_filename or "falta"))
+        if xml_ok and self.move_id.cmx_cfdi_state == "timbrado":
+            check(uuid == (self.move_id.cmx_cfdi_uuid or "").upper(), env_._(
+                "El XML es el CFDI de la factura %(move)s (UUID %(uuid)s).",
+                move=self.move_id.display_name, uuid=self.move_id.cmx_cfdi_uuid,
+            ))
+        elif xml_ok:
+            checks.append(("info", env_._(
+                "No hay factura timbrada ligada: se mandan los archivos capturados a mano."
+            )))
+        return checks
+
+    def action_take_invoice_files(self):
+        """Fill the PDF and XML from the stamped invoice."""
+        for request in self:
+            move = request.move_id
+            if move.cmx_cfdi_state != "timbrado" or not move.cmx_cfdi_xml:
+                raise UserError(self.env._("La solicitud %s no tiene una factura timbrada.", request.order_ref))
+            pdf, __ = self.env["ir.actions.report"]._render_qweb_pdf("contabilidad_mx.action_report_cmx_cfdi", move.ids)
+            name = (move.name or "factura").replace("/", "_")
+            request.write({
+                "pdf_file": base64.b64encode(pdf),
+                "pdf_filename": f"{name}.pdf",
+                "xml_file": base64.b64encode(move.cmx_cfdi_xml.encode()),
+                "xml_filename": f"{name}.xml",
+            })
+        return True
+
+    def action_send_invoice(self):
+        """Query the request again and, if it still waits for an answer, send
+        the PDF and XML. The marketplace then shows it as answered."""
+        self.ensure_one()
+        blocks = [message for level, message in self._send_checks() if level == "block"]
+        if blocks:
+            raise UserError(self.env._("No se envió:\n- %s", "\n- ".join(blocks)))
+        channel = self.channel_id
+        raws = channel._adapter_fetch_invoice_requests(self.order_ref)
+        fresh = self.browse()
+        for raw in raws:
+            request = self._upsert_from_raw(channel, raw)
+            if request == self:
+                fresh = request
+        if not fresh:
+            raise UserError(self.env._("El marketplace ya no devuelve esta solicitud para %s.", self.order_ref))
+        if self.status not in OPEN_STATUSES:
+            return self._notify(self.env._("No se envió: el marketplace la muestra como %s.", self.mkt_status), "warning")
+        body = channel._adapter_send_invoice(
+            self.order_ref,
+            (self.pdf_filename, base64.b64decode(self.pdf_file)),
+            (self.xml_filename, base64.b64decode(self.xml_file)),
+        )
+        self.write({
+            "response_sent_date": fields.Datetime.now(),
+            "response_body": body or False,
+            "state": "sent",
+            "message": False,
+        })
+        return self._notify(self.env._(
+            "Factura de %s enviada. Consulta el estatus para confirmar que quedó Contestada.", self.order_ref
+        ), "success")
+
+    def _notify(self, message, kind):
+        return {
+            "type": "ir.actions.client",
+            "tag": "display_notification",
+            "params": {"title": self.order_ref, "message": message, "type": kind},
+        }
+
+    def action_open_operations(self):
+        """The buttons that call the marketplace open the operations wizard."""
+        self.ensure_one()
+        operation = self.env.context.get("mkt_operation")
+        return self.channel_id.with_context(mkt_operation=operation).action_open_operations() | {
+            "context": {
+                "default_channel_id": self.channel_id.id,
+                "default_operation": operation,
+                "default_invoice_request_id": self.id,
+                "default_invoice_order_ref": self.order_ref,
+            },
+        }

@@ -13,7 +13,8 @@
                 <field name="status" widget="badge"/>
                 <field name="move_id"/>
                 <field name="cfdi_state" optional="show"/>
-                <field name="state" widget="badge"
+                <field name="response_sent_date" optional="show"/>
+                <field name="state" widget="badge" decoration-warning="state == 'sent'"
                        decoration-success="state == 'invoiced'" decoration-danger="state == 'error'"
                        decoration-info="state == 'new'"/>
                 <field name="message" optional="show"/>
@@ -29,12 +30,23 @@
                 <header>
                     <button name="action_prepare_invoice" type="object" string="Preparar factura" class="btn-primary"
                             invisible="status not in ('requested', 'correction') or cfdi_state == 'timbrado'"/>
-                    <field name="state" widget="statusbar" statusbar_visible="new,invoiced"/>
+                    <button name="action_take_invoice_files" type="object" string="Tomar PDF y XML de la factura"
+                            invisible="cfdi_state != 'timbrado' or status not in ('requested', 'correction')"/>
+                    <button name="action_open_operations" type="object" string="Enviar factura (EUFAC-03)"
+                            class="btn-primary" context="{'mkt_operation': 'send_invoice'}"
+                            invisible="status not in ('requested', 'correction') or state == 'sent'"/>
+                    <button name="action_open_operations" type="object" string="Consultar estatus (EUFAC-04)"
+                            context="{'mkt_operation': 'fetch_invoice_requests'}"/>
+                    <field name="state" widget="statusbar" statusbar_visible="new,invoiced,sent"/>
                 </header>
                 <sheet>
                     <div class="oe_title"><h1><field name="order_ref"/></h1></div>
                     <div class="alert alert-danger" role="alert" invisible="state != 'error'">
                         <field name="message"/>
+                    </div>
+                    <div class="alert alert-info" role="alert" invisible="state != 'sent'">
+                        Factura enviada el <field name="response_sent_date" class="d-inline"/>. Consulta el estatus
+                        para confirmar que el marketplace la muestra como Contestada.
                     </div>
                     <group>
                         <group string="Solicitud">
@@ -65,6 +77,22 @@
                         </group>
                     </group>
                     <notebook>
+                        <page string="Archivos de la respuesta" name="files">
+                            <group>
+                                <group>
+                                    <field name="pdf_file" filename="pdf_filename"
+                                           readonly="status not in ('requested', 'correction')"/>
+                                    <field name="pdf_filename" invisible="1"/>
+                                    <field name="xml_file" filename="xml_filename"
+                                           readonly="status not in ('requested', 'correction')"/>
+                                    <field name="xml_filename" invisible="1"/>
+                                </group>
+                                <group>
+                                    <field name="response_sent_date"/>
+                                    <field name="response_body"/>
+                                </group>
+                            </group>
+                        </page>
                         <page string="Datos recibidos" name="payload">
                             <field name="payload"/>
                             <group><field name="last_sync_date"/></group>

@@ -90,7 +90,7 @@ class MktOperationWizard(models.TransientModel):
                     "description": False, "checks_html": False, "blocked": True,
                 })
                 continue
-            calls_api = OPERATIONS[operation][1]
+            calls_api = wizard._operation_spec()[1]
             api_code = channel._adapter_operation_api(operation) if calls_api else False
             checks = wizard._checks()
             wizard.update({
@@ -104,6 +104,24 @@ class MktOperationWizard(models.TransientModel):
                 ),
                 "blocked": any(level == "block" for level, _message in checks),
             })
+
+    def _operation_spec(self):
+        """(method, calls_api) of the chosen operation. Modules adding
+        operations extend this."""
+        return OPERATIONS[self.operation]
+
+    def _operation_target(self):
+        """Record whose method runs the operation."""
+        return self.order_id if self.operation in ORDER_OPERATIONS else self.channel_id
+
+    def _record_checks(self):
+        """Checks on the record the operation works on (order, invoice
+        request...): [(level, message)]."""
+        if self.operation not in ORDER_OPERATIONS:
+            return []
+        if not self.order_id:
+            return [("block", self.env._("Elige el pedido."))]
+        return self.order_id._operation_checks(self.operation)
 
     def _operation_description(self):
         channel = self.channel_id
@@ -164,7 +182,8 @@ class MktOperationWizard(models.TransientModel):
         channel, operation = self.channel_id, self.operation
         env_ = self.env
         checks = []
-        if not OPERATIONS[operation][1]:
+        calls_api = self._operation_spec()[1]
+        if not calls_api:
             checks.append(("ok", env_._("No llama al marketplace: no cuenta para el KPI.")))
         else:
             if channel.is_configured:
@@ -192,13 +211,9 @@ class MktOperationWizard(models.TransientModel):
         elif operation == "fetch_offer_reports":
             count = channel.offer_import_report_count
             checks.append(("ok" if count else "block", env_._("Envíos con reporte de errores por consultar: %s.", count)))
-        elif operation in ORDER_OPERATIONS:
-            if not self.order_id:
-                checks.append(("block", env_._("Elige el pedido.")))
-            else:
-                checks += self.order_id._operation_checks(operation)
+        checks += self._record_checks()
         checks += channel._adapter_operation_checks(operation)
-        if OPERATIONS[operation][1]:
+        if calls_api:
             api_code = channel._adapter_operation_api(operation)
             integration = channel._adapter_log_integration(api_code or "")
             if integration in ("orders", "offers", "invoices"):
@@ -221,17 +236,13 @@ class MktOperationWizard(models.TransientModel):
         blocks = [message for level, message in checks if level == "block"]
         if blocks:
             raise UserError(self.env._("No se ejecutó. Candados:\n%s", "\n".join(blocks)))
-        method, calls_api = OPERATIONS[self.operation]
+        method, calls_api = self._operation_spec()
         if calls_api and not self.authorize:
             raise UserError(self.env._("Marca \"Autorizo esta llamada al marketplace\" para continuar."))
-        if self.operation in ORDER_OPERATIONS:
-            result = getattr(self.order_id.with_context(mkt_operation=False), method)()
-            if not isinstance(result, dict):
-                result = {"type": "ir.actions.act_window_close"}
-            elif result.get("tag") == "display_notification":
-                result["params"]["next"] = {"type": "ir.actions.act_window_close"}
-            return result
-        result = getattr(self.channel_id.with_context(mkt_operation=False), method)()
-        if isinstance(result, dict) and result.get("tag") == "display_notification":
+        target = self._operation_target()
+        result = getattr(target.with_context(mkt_operation=False), method)()
+        if not isinstance(result, dict):
+            result = {"type": "ir.actions.act_window_close"}
+        elif result.get("tag") == "display_notification":
             result["params"]["next"] = {"type": "ir.actions.act_window_close"}
         return result

@@ -31,3 +31,29 @@ class MktChannel(models.Model):
         action = self.env["ir.actions.act_window"]._for_xml_id("mkt_hub_cfdi.action_mkt_invoice_request")
         action["domain"] = [("channel_id", "in", self.ids)]
         return action
+
+    def action_fetch_invoice_requests(self):
+        """EUFAC-04: the requests of one remisión (context
+        ``mkt_invoice_order_ref``) or all the ones waiting for an answer."""
+        self.ensure_one()
+        order_ref = self.env.context.get("mkt_invoice_order_ref") or False
+        Request = self.env["mkt.invoice.request"]
+        requests = Request
+        for raw in self._adapter_fetch_invoice_requests(order_ref):
+            requests |= Request._upsert_from_raw(self, raw)
+        action = self.action_view_invoice_requests()
+        if order_ref:
+            action["domain"] = [("channel_id", "=", self.id), ("order_ref", "=", order_ref)]
+            action["context"] = {}
+        if not requests:
+            return {
+                "type": "ir.actions.client",
+                "tag": "display_notification",
+                "params": {
+                    "title": self.name,
+                    "message": self.env._("El marketplace no devolvió solicitudes de factura%s.",
+                                          self.env._(" para %s", order_ref) if order_ref else ""),
+                    "type": "warning",
+                },
+            }
+        return action

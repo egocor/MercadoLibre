@@ -73,6 +73,11 @@ INVOICE_STATUS = {
     "CANCELLED": "cancelled",
 }
 
+# EUFAC-04 filter "status" takes the Spanish names (manual V2.0); the ones
+# that still wait for the seller's answer.
+INVOICE_OPEN_FILTER = "Solicitada,Correccion"
+INVOICE_PAGE_SIZE = 100
+
 # API used by each operation of the operations wizard.
 OPERATION_APIS = {
     "test_connection": "EUREM-11",
@@ -85,6 +90,8 @@ OPERATION_APIS = {
     "accept_order": "EUREM-21",
     "fetch_documents": "EUREM-72",
     "fetch_labels": "EUREM-73",
+    "fetch_invoice_requests": "EUFAC-04",
+    "send_invoice": "EUFAC-03",
 }
 # The manuals' annex measures the KPI "por cada tipo de integración": the
 # prefix of the API code tells which one a call belongs to.
@@ -629,6 +636,53 @@ class MktChannel(models.Model):
             "payment_method": code("paymentMethod").upper(),
             "payment_form": code("paymentForm"),
         }
+
+    def _adapter_fetch_invoice_requests(self, order_ref=False):
+        """EUFAC-04, manual "Consulta de facturas": by remisión (every status)
+        or by the statuses Solicitada and Correccion. At most 100 per page;
+        ``total`` tells how many there are."""
+        if self.backend != "liverpool":
+            return super()._adapter_fetch_invoice_requests(order_ref)
+        params = {"shop_ids": self.lv_shop_id, "size": INVOICE_PAGE_SIZE}
+        if order_ref:
+            params["order_id"] = order_ref
+            operation = "EUFAC-04 consulta por remisión"
+        else:
+            params["status"] = INVOICE_OPEN_FILTER
+            operation = "EUFAC-04 consulta Solicitada y Corrección"
+        items, page = [], 0
+        while True:
+            if page:
+                # The manual's example answers "page": 0 for the first page.
+                params["page"] = page
+            # Same headers as Liverpool's Postman collection: only the apikey.
+            data = self._lv_json(self._lv_request("GET", "ordermanagement/invoices/request/status", operation, params=params))
+            batch = data.get("items") or []
+            items += batch
+            if not batch or len(items) >= (data.get("total") or 0):
+                return items
+            page += 1
+
+    def _adapter_send_invoice(self, order_ref, pdf, xml):
+        """EUFAC-03, manual "Respuesta de facturas": form-data filePdf,
+        fileXml, shop_ids and order_id, nothing else."""
+        if self.backend != "liverpool":
+            return super()._adapter_send_invoice(order_ref, pdf, xml)
+        response = self._lv_request(
+            "POST",
+            "ordermanagement/invoices/response",
+            "EUFAC-03 respuesta de factura",
+            data={"shop_ids": self.lv_shop_id, "order_id": order_ref},
+            files={
+                "filePdf": (pdf[0], pdf[1], "application/pdf"),
+                "fileXml": (xml[0], xml[1], "application/xml"),
+            },
+        )
+        if not response.ok:
+            raise UserError(self.env._(
+                "Liverpool devolvió %(code)s: %(body)s", code=response.status_code, body=response.text[:500]
+            ))
+        return response.text
 
     # ------------------------------------------------------------------
     # Offers (EUOFER-01, 02, 03 and 21)

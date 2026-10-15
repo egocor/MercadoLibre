@@ -198,6 +198,16 @@ class MktChannel(models.Model):
         """
         raise UserError(self.env._("El marketplace %s no sabe leer solicitudes de factura.", self.backend))
 
+    def _adapter_fetch_invoice_requests(self, order_ref=False):
+        """Return the raw invoice requests of ``order_ref`` (any status) or,
+        without it, the ones waiting for an answer."""
+        raise UserError(self.env._("El marketplace %s no informa solicitudes de factura.", self.backend))
+
+    def _adapter_send_invoice(self, order_ref, pdf, xml):
+        """Answer the invoice request of ``order_ref`` with the CFDI files,
+        each one ``(filename, bytes)``; raise on failure."""
+        raise UserError(self.env._("El marketplace %s no recibe facturas.", self.backend))
+
     def _adapter_test_connection(self):
         raise UserError(self.env._("El marketplace %s no tiene prueba de conexión.", self.backend))
 

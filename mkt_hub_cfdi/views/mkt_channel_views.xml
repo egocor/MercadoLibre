@@ -13,6 +13,8 @@
             <page name="offers" position="after">
                 <page string="Facturas" name="invoices">
                     <div class="d-flex flex-wrap gap-2 mb-3">
+                        <button name="action_open_operations" type="object" string="Consultar solicitudes (EUFAC-04)"
+                                class="btn-primary" context="{'mkt_operation': 'fetch_invoice_requests'}"/>
                         <button name="action_view_invoice_requests" type="object" string="Ver solicitudes de factura"
                                 class="btn-secondary"/>
                     </div>
