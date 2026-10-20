@@ -825,6 +825,14 @@ class MktChannel(models.Model):
             "EUOFER-03 reporte de errores",
             params={"shop_ids": self.lv_shop_id},
         )
+        if response.status_code == 404 and "Could not find Imports Errors" in response.text:
+            # The manual's answer for a file without errors.
+            try:
+                message = response.json().get("message") or response.text[:500]
+            except ValueError:
+                message = response.text[:500]
+            return {}, False, self.env._("Sin errores. Liverpool respondió %(code)s: %(message)s",
+                                         code=response.status_code, message=message)
         if not response.ok:
             raise UserError(
                 self.env._("Liverpool devolvió %(code)s: %(body)s", code=response.status_code, body=response.text[:500])

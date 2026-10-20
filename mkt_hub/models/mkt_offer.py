@@ -105,7 +105,8 @@ class MktChannel(models.Model):
         raise UserError(self.env._("El marketplace %s no informa el estatus de ofertas.", self.backend))
 
     def _adapter_offer_import_errors(self, offer_import):
-        """Return ({sku: message}, raw_report)."""
+        """Return ({sku: message}, raw_report), plus the marketplace's own
+        answer as a third item when it has no report for the file."""
         raise UserError(self.env._("El marketplace %s no informa errores de ofertas.", self.backend))
 
     def _adapter_fetch_offers(self):
@@ -492,6 +493,7 @@ class MktOfferImport(models.Model):
     offer_inserted = fields.Integer(string="Creadas", readonly=True)
     offer_updated = fields.Integer(string="Actualizadas", readonly=True)
     error_report = fields.Text(string="Reporte de errores", readonly=True)
+    report_note = fields.Char(string="Respuesta del reporte de errores", readonly=True)
     check_date = fields.Datetime(string="Última revisión", readonly=True)
 
     def action_check_status(self):
@@ -521,9 +523,18 @@ class MktOfferImport(models.Model):
         self._apply_result({}, False)
 
     def action_fetch_error_report(self):
-        for offer_import in self.filtered(lambda i: i.state == "to_report"):
-            errors, report = offer_import.channel_id._adapter_offer_import_errors(offer_import)
-            offer_import._apply_result(errors, report)
+        # A finished file without report can be asked too, from its form: the
+        # marketplace then answers that it has no errors, and that is shown.
+        for offer_import in self.filtered(
+            lambda i: i.state == "to_report" or (i.state == "done" and not i.report_note)
+        ):
+            errors, report, note = (offer_import.channel_id._adapter_offer_import_errors(offer_import) + (False,))[:3]
+            offer_import.report_note = note or (
+                self.env._("Con errores: ver la pestaña Reporte de errores.") if report
+                else self.env._("Sin reporte de errores.")
+            )
+            if offer_import.state == "to_report" or report:
+                offer_import._apply_result(errors, report)
 
     def _apply_result(self, errors, report):
         lines = json.loads(self.lines_json or "{}")

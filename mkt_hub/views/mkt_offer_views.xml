@@ -81,6 +81,7 @@
                 <field name="lines_in_success" optional="show"/>
                 <field name="lines_in_error" optional="show"/>
                 <field name="status" optional="show"/>
+                <field name="report_note" optional="show"/>
                 <field name="state" widget="badge"
                        decoration-success="state == 'done'"
                        decoration-info="state == 'sent'"
@@ -100,7 +101,7 @@
                             invisible="state != 'sent'"
                             confirm="Se consultará el estatus en el marketplace. ¿Continuar?"/>
                     <button name="action_fetch_error_report" type="object" string="Consultar reporte de errores"
-                            class="btn-primary" invisible="state != 'to_report'"
+                            class="btn-primary" invisible="not (state == 'to_report' or (state == 'done' and not report_note))"
                             confirm="Se descargará el reporte de errores del marketplace. ¿Continuar?"/>
                     <field name="state" widget="statusbar"/>
                 </header>
@@ -127,6 +128,7 @@
                             <field name="lines_in_error"/>
                             <field name="offer_inserted"/>
                             <field name="offer_updated"/>
+                            <field name="report_note" invisible="not report_note"/>
                         </group>
                     </group>
                     <notebook>
