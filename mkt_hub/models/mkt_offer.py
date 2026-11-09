@@ -379,6 +379,9 @@ class MktProductMap(models.Model):
     @api.depends_context("company")
     def _compute_offer_preview(self):
         for offer in self:
+            if not (offer.product_id and offer.channel_id):
+                offer.offer_price = offer.offer_qty = 0
+                continue
             values = offer._offer_values()
             offer.offer_price = values["price"]
             offer.offer_qty = values["quantity"]
