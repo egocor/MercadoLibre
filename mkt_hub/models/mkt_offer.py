@@ -12,7 +12,10 @@ _logger = logging.getLogger(__name__)
 # Offer values the hub tracks. An update carries only the ones that changed
 # (the offers manual: "solo manda los campos que realmente vas a actualizar").
 PRICE_KEYS = ("price", "min_price", "max_price")
-UPDATE_KEYS = (*PRICE_KEYS, "quantity", "leadtime")
+# Optional availability window (offers manual: available-start-date /
+# available-end-date). Kept as UTC strings; the adapter formats them.
+DATE_KEYS = ("start_date", "end_date")
+UPDATE_KEYS = (*PRICE_KEYS, "quantity", "leadtime", *DATE_KEYS)
 # Not returned by the offers query: after a reconciliation they are unknown
 # and are only sent once a value accepted by the marketplace is on record.
 KNOWN_AFTER_SEND = ("min_price", "max_price", "leadtime")
@@ -260,7 +263,11 @@ class MktChannel(models.Model):
         plan = self._offer_plan()
         budget = self._offer_line_budget()
         imports = self.env["mkt.offer.import"]
-        batches = [("create", ("sku", "product_ref", *PRICE_KEYS, "quantity", "leadtime", *DIM_KEYS), plan["create"])]
+        create_keys = ("sku", "product_ref", *PRICE_KEYS, "quantity", "leadtime", *DIM_KEYS)
+        # Date columns only when some new offer has a date: an offer without
+        # one goes blank, which the manual reads as "se mantiene activa".
+        dated = tuple(k for k in DATE_KEYS if any(values[k] for _o, values in plan["create"]))
+        batches = [("create", (*create_keys, *dated), plan["create"])]
         batches += [("update", ("sku", *keys), rows) for keys, rows in sorted(plan["update"].items())]
         for operation, keys, rows in batches:
             if budget is not None:
@@ -369,6 +376,16 @@ class MktProductMap(models.Model):
     sent_qty = fields.Integer(string="Existencia publicada", readonly=True, copy=False)
     sent_leadtime = fields.Integer(readonly=True, copy=False)
     sent_date = fields.Datetime(string="Último envío aceptado", readonly=True, copy=False)
+    offer_start_date = fields.Datetime(
+        string="Vigente desde", copy=False,
+        help="Opcional. Desde cuándo está a la venta en el marketplace. Vacío: activa desde ya.",
+    )
+    offer_end_date = fields.Datetime(
+        string="Vigente hasta", copy=False,
+        help="Opcional. El marketplace apaga la oferta sola al llegar esta fecha. Vacío: sin fecha de fin.",
+    )
+    sent_start_date = fields.Datetime(string="Desde publicado", readonly=True, copy=False)
+    sent_end_date = fields.Datetime(string="Hasta publicado", readonly=True, copy=False)
     remote_active = fields.Boolean(string="Activa en el marketplace", readonly=True, copy=False)
     remote_message = fields.Char(string="Aviso del marketplace", readonly=True, copy=False)
     reconciled_date = fields.Datetime(string="Última conciliación", readonly=True, copy=False)
@@ -423,6 +440,8 @@ class MktProductMap(models.Model):
             "length": dims["length"] or 0,
             "width": dims["width"] or 0,
             "height": dims["height"] or 0,
+            "start_date": fields.Datetime.to_string(self.offer_start_date) if self.offer_start_date else False,
+            "end_date": fields.Datetime.to_string(self.offer_end_date) if self.offer_end_date else False,
         }
 
     def _offer_problems(self, values, operation):
@@ -442,6 +461,7 @@ class MktProductMap(models.Model):
         # información en ceros". How to show a sold-out offer is still open.
         if values["quantity"] <= 0:
             problems.append(env._("Sin existencia en %s: no se manda 0.", self.channel_id.warehouse_id.name))
+        problems += self._offer_date_problems(values)
         if operation == "create":
             if not values["product_ref"]:
                 problems.append(env._("Falta el id de producto del marketplace."))
@@ -450,12 +470,37 @@ class MktProductMap(models.Model):
                 problems.append(env._("Faltan medidas de envío: %s (se capturan en la categoría).", ", ".join(missing)))
         return problems + self.channel_id._adapter_offer_check(values, operation)
 
+    def _offer_date_problems(self, values):
+        """Offers manual: a date already past makes the offer inactive, so a
+        past date is never sent by mistake. A date already accepted is not
+        checked again (it is not sent again)."""
+        env = self.env
+        now = fields.Datetime.to_string(fields.Datetime.now())
+        sent = {"start_date": self.sent_start_date, "end_date": self.sent_end_date}
+        labels = {"start_date": env._("Vigente desde"), "end_date": env._("Vigente hasta")}
+        problems = []
+        for key in DATE_KEYS:
+            value, before = values[key], sent[key] and fields.Datetime.to_string(sent[key])
+            if value == before:
+                continue
+            if not value:
+                problems.append(env._(
+                    "%s: ya se publicó una fecha y no se puede mandar vacía; pon una fecha nueva.", labels[key]))
+            elif value < now:
+                problems.append(env._(
+                    "%s ya pasó: el marketplace dejaría la oferta inactiva.", labels[key]))
+        if values["start_date"] and values["end_date"] and values["end_date"] <= values["start_date"]:
+            problems.append(env._("Vigente hasta debe ser después de Vigente desde."))
+        return problems
+
     def _offer_changed_keys(self, values):
         """Columns that differ from what the marketplace already has."""
         self.ensure_one()
         sent = {
             "price": self.sent_price, "min_price": self.sent_min_price, "max_price": self.sent_max_price,
             "quantity": self.sent_qty, "leadtime": self.sent_leadtime,
+            "start_date": self.sent_start_date and fields.Datetime.to_string(self.sent_start_date),
+            "end_date": self.sent_end_date and fields.Datetime.to_string(self.sent_end_date),
         }
         # Sending a value equal to the current one is refused by the
         # marketplace, so an unknown value is never sent as an update.
@@ -559,7 +604,8 @@ class MktOfferImport(models.Model):
                 vals["offer_created"] = True
             for key, field in (("price", "sent_price"), ("min_price", "sent_min_price"),
                                ("max_price", "sent_max_price"), ("quantity", "sent_qty"),
-                               ("leadtime", "sent_leadtime")):
+                               ("leadtime", "sent_leadtime"), ("start_date", "sent_start_date"),
+                               ("end_date", "sent_end_date")):
                 if key in sent:
                     vals[field] = sent[key]
             offer.write(vals)

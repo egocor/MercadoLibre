@@ -6,6 +6,7 @@ import mimetypes
 import time
 import zipfile
 from datetime import timezone
+from zoneinfo import ZoneInfo
 
 import requests
 from dateutil import parser as dateparser
@@ -57,7 +58,13 @@ OFFER_COLUMNS = {
     "length": "length",
     "width": "width",
     "weight": "weight",
+    "start_date": "available-start-date",
+    "end_date": "available-end-date",
 }
+# Offers manual: "dd/MM/yyyy HH:mm". The manual does not name a time zone;
+# agreed with the user (2026-11-10) to send Mexico City time.
+OFFER_DATE_FORMAT = "%d/%m/%Y %H:%M"
+OFFER_DATE_TZ = "America/Mexico_City"
 OFFER_WHOLE_KEYS = ("price", "min_price", "max_price", "quantity", "leadtime",
                     "height", "length", "width", "weight")
 OFFER_STATE_NEW = "11"
@@ -735,7 +742,8 @@ class MktChannel(models.Model):
             return super()._adapter_offer_file(operation, keys, rows)
         # Same column order as the manual's CSV example: identifiers, price,
         # quantity, state, update-delete, lead time, max/min price, package.
-        order = ["sku", "product_ref", "product-id-type", "price", "quantity", "state", "update-delete",
+        order = ["sku", "product_ref", "product-id-type", "price", "quantity", "state",
+                 "start_date", "end_date", "update-delete",
                  "leadtime", "max_price", "min_price", "height", "length", "width", "weight"]
         lines = []
         for row in rows:
@@ -750,7 +758,12 @@ class MktChannel(models.Model):
                     line[key] = operation
                 elif key in keys:
                     value = row[key]
-                    line[OFFER_COLUMNS[key]] = value if key in ("sku", "product_ref") else str(int(value))
+                    if key in ("sku", "product_ref"):
+                        line[OFFER_COLUMNS[key]] = value
+                    elif key in ("start_date", "end_date"):
+                        line[OFFER_COLUMNS[key]] = self._lv_offer_date(value)
+                    else:
+                        line[OFFER_COLUMNS[key]] = str(int(value))
             lines.append(line)
         stamp = fields.Datetime.now().strftime("%Y%m%d%H%M%S")
         filename = f"ofertas-{operation}-{stamp}.{self.lv_offer_format or 'csv'}"
@@ -770,6 +783,14 @@ class MktChannel(models.Model):
                 etree.SubElement(offer, tag).text = value.upper() if tag == "update-delete" else value
         content = etree.tostring(root, xml_declaration=True, encoding="UTF-8", pretty_print=True)
         return filename, content, "application/xml"
+
+    @api.model
+    def _lv_offer_date(self, value):
+        """UTC "YYYY-MM-DD HH:MM:SS" -> "dd/MM/yyyy HH:mm" in Mexico City time."""
+        if not value:
+            return ""
+        utc = fields.Datetime.to_datetime(value).replace(tzinfo=timezone.utc)
+        return utc.astimezone(ZoneInfo(OFFER_DATE_TZ)).strftime(OFFER_DATE_FORMAT)
 
     def _adapter_offer_push(self, filename, content, mimetype):
         """EUOFER-01: multipart with the file and the shop id."""

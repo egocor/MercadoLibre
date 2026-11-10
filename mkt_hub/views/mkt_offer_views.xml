@@ -18,6 +18,10 @@
                 <field name="sent_price" optional="show"/>
                 <field name="offer_qty"/>
                 <field name="sent_qty" optional="show"/>
+                <field name="offer_start_date" optional="show"/>
+                <field name="offer_end_date" optional="show"/>
+                <field name="sent_start_date" optional="hide"/>
+                <field name="sent_end_date" optional="hide"/>
                 <field name="offer_state" widget="badge"
                        decoration-success="offer_state == 'published'"
                        decoration-info="offer_state == 'pending'"
