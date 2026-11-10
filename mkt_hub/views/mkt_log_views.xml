@@ -43,17 +43,23 @@
                         <field name="method"/>
                         <field name="url" widget="CopyClipboardChar"/>
                     </group>
-                    <notebook>
-                        <page string="Petición" name="request">
-                            <group>
-                                <field name="request_headers" widget="ace" options="{'mode': 'text'}"/>
-                                <field name="request_body" widget="ace" options="{'mode': 'text'}"/>
-                            </group>
-                        </page>
-                        <page string="Respuesta" name="response">
+                    <!-- Request and response side by side: no tab to click to see the answer -->
+                    <div class="row">
+                        <div class="col-lg-6">
+                            <separator string="Petición"/>
+                            <label for="request_headers" string="Encabezados"/>
+                            <field name="request_headers" widget="ace" options="{'mode': 'text'}" nolabel="1"/>
+                            <label for="request_body" string="Cuerpo"/>
+                            <field name="request_body" widget="ace" options="{'mode': 'text'}" nolabel="1"/>
+                        </div>
+                        <div class="col-lg-6">
+                            <separator string="Respuesta"/>
+                            <field name="message" invisible="not message" readonly="1" nolabel="1"
+                                   class="text-danger fw-bold"/>
                             <field name="response_body" widget="ace" options="{'mode': 'text'}" nolabel="1"/>
-                            <field name="message" invisible="not message" readonly="1"/>
-                        </page>
+                        </div>
+                    </div>
+                    <notebook>
                         <page string="cURL" name="curl">
                             <field name="curl" widget="CopyClipboardText" nolabel="1"/>
                         </page>
