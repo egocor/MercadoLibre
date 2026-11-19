@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- App "Amazon" de connector_amazon: pasa a ser carpeta de Marketplaces,
+         entre Mercado Libre (80) y Configuración (90). -->
+    <record id="connector_amazon.menu_amz_root" model="ir.ui.menu">
+        <field name="parent_id" ref="mkt_hub.menu_mkt_root"/>
+        <field name="sequence">85</field>
+    </record>
+</odoo>

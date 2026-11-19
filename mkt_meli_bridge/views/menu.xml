@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Carpeta "MercadoLibre" de meli_oerp: de Ventas a Marketplaces,
+         entre Reportes (70) y Configuración (90). -->
+    <record id="meli_oerp.menu_meli" model="ir.ui.menu">
+        <field name="name">Mercado Libre</field>
+        <field name="parent_id" ref="mkt_hub.menu_mkt_root"/>
+        <field name="sequence">80</field>
+    </record>
+</odoo>
