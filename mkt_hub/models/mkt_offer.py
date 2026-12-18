@@ -467,7 +467,7 @@ class MktProductMap(models.Model):
                 problems.append(env._("Falta el id de producto del marketplace."))
             missing = [key for key in DIM_KEYS if not values[key]]
             if missing:
-                problems.append(env._("Faltan medidas de envío: %s (se capturan en la categoría).", ", ".join(missing)))
+                problems.append(env._("Faltan medidas de envío: %s (se capturan en el producto o en su categoría).", ", ".join(missing)))
         return problems + self.channel_id._adapter_offer_check(values, operation)
 
     def _offer_date_problems(self, values):

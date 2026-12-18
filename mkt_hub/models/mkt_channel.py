@@ -62,6 +62,12 @@ class MktChannel(models.Model):
         default=lambda self: fields.Datetime.now() - timedelta(days=3),
     )
     last_import_date = fields.Datetime(string="Última importación", readonly=True, copy=False)
+    sync_sale_state = fields.Boolean(
+        string="Actualizar ventas según el estado del marketplace",
+        help="Al importar pedidos: confirma la venta cuando el marketplace ya la aceptó, valida la "
+        "entrega cuando ya se envió y cancela la venta si el pedido se canceló o reembolsó sin "
+        "haber salido. No hace llamadas extra al marketplace.",
+    )
 
     order_ids = fields.One2many("mkt.order", "channel_id")
     order_new_count = fields.Integer(compute="_compute_order_counts")
@@ -90,9 +96,14 @@ class MktChannel(models.Model):
             channel.environment_label = channel._adapter_environment_label()
 
     def _compute_kpi(self):
-        """Share of calls without error in the current month, per integration."""
+        """Share of calls without error in the current month, per integration.
+        Marketplace faults (HTTP 504) are kept in the log but left out here."""
         groups = self.env["mkt.log"].sudo()._read_group(
-            [("channel_id", "in", self.ids), ("create_date", ">=", self._kpi_month_start())],
+            [
+                ("channel_id", "in", self.ids),
+                ("create_date", ">=", self._kpi_month_start()),
+                ("marketplace_fault", "=", False),
+            ],
             ["channel_id", "integration", "ok"],
             ["__count"],
         )
@@ -226,6 +237,11 @@ class MktChannel(models.Model):
         """Marketplace API code used by an operation of the operations wizard."""
         return False
 
+    def _adapter_sale_step(self, mkt_state):
+        """What the marketplace state means for the Odoo sale: "confirm",
+        "deliver", "cancel" or False (nothing to do)."""
+        return False
+
     def _adapter_order_checks(self, order, operation):
         """Marketplace rules checked on the saved order data before an order
         operation of the wizard: [(level, message)]."""
@@ -307,6 +323,8 @@ class MktChannel(models.Model):
             orders |= self.env["mkt.order"]._upsert_from_raw(self, raw)
         self.last_import_date = date_to
         orders.filtered(lambda o: o.state == "new").action_process()
+        if self.sync_sale_state:
+            orders._sync_sale_from_state()
         _logger.info("Canal %s: %s pedidos leídos (%s → %s)", self.name, len(raws), date_from, date_to)
         return orders
 

@@ -32,8 +32,15 @@ LOG_TEXT_LIMIT = 200000
 # and "Etiqueta Plan". EUREM-72 tells which ones an order has.
 LABEL_DOCUMENT_CODES = ("Guia", "LABEL_CC", "LABEL_PLAN")
 
+# "tipo-articulo" of an order line: QA sends the label ("Soft Line"),
+# production sends the code ("MKPSL"; Big Ticket is "MKPBT"), confirmed by
+# the seller on 2026-11-13. Only Softline can be sent and accepted here.
+SOFT_LINE_KINDS = ("Soft Line", "MKPSL")
 # Softline parcel limits from the orders manual (EUREM-31).
 PACKAGE_LIMITS = {"weight": 35, "height": 100, "length": 120, "width": 100}
+# Minimum box not written in the manuals: Liverpool's EUOFER-03 report refused
+# offers with "Alto debe ser mayor o igual a 7 cm." (2026-12-05 and 2026-12-07).
+PACKAGE_MINIMUMS = {"height": (7, "Alto")}
 # EUREM-11 "shipping_tracking_state" once the label exists (manual, Consulta
 # de pedidos): before that EUREM-72 has no label to list.
 LABEL_READY_STATES = ("GENERATED", "DOWNLOADED")
@@ -71,6 +78,7 @@ OFFER_STATE_NEW = "11"
 # The only EUOFER-02 status the manual shows. Anything else is kept as
 # "sent" with the status on screen: nothing is assumed about it.
 OFFER_STATUS_DONE = "SUCCESS"
+OFFER_STATUS_FAILED = "FAILED"
 
 # EUFAC-04 answers in English (Facturas manual V2.0, "Consulta de facturas").
 INVOICE_STATUS = {
@@ -106,6 +114,18 @@ INTEGRATION_PREFIXES = (("EUREM", "orders"), ("EUOFER", "offers"), ("EUFAC", "in
 
 # States in which the seller still has something to do with the order.
 IMPORTABLE_STATES = {"WAITING_ACCEPTANCE", "SHIPPING", "SHIPPED", "TO_COLLECT", "RECEIVED"}
+
+# What each order state means for the Odoo sale (see mkt.order._sync_sale_from_state).
+SALE_STEP_BY_STATE = {
+    "SHIPPING": "confirm",      # accepted, the seller has to ship it
+    "SHIPPED": "deliver",       # the parcel left
+    "TO_COLLECT": "deliver",
+    "RECEIVED": "deliver",
+    "CLOSED": "deliver",
+    "CANCELED": "cancel",
+    "REFUSED": "cancel",
+    "REFUNDED": "cancel",
+}
 
 
 class MktChannel(models.Model):
@@ -308,7 +328,7 @@ class MktChannel(models.Model):
                     "La línea %(line)s está en %(state)s.", line=line.get("order_line_id"), state=line.get("order_line_state")
                 ))
             kind = self._lv_line_field(line, "tipo-articulo")
-            if kind != "Soft Line":
+            if kind not in SOFT_LINE_KINDS:
                 problems.append(env_._(
                     "La línea %(line)s es \"%(kind)s\", no Soft Line: Big Ticket pide bultos, peso con empaque y "
                     "modelo.", line=line.get("order_line_id"), kind=kind or "sin tipo",
@@ -317,6 +337,11 @@ class MktChannel(models.Model):
         if declared <= 0 or declared != int(declared):
             problems.append(env_._("El valor declarado (%s) no es un entero mayor a 0.", declared))
         return problems
+
+    def _adapter_sale_step(self, mkt_state):
+        if self.backend != "liverpool":
+            return super()._adapter_sale_step(mkt_state)
+        return SALE_STEP_BY_STATE.get(mkt_state, False)
 
     def _adapter_order_checks(self, order, operation):
         checks = super()._adapter_order_checks(order, operation)
@@ -574,6 +599,9 @@ class MktChannel(models.Model):
             skip_reason = self.env._("Estado %s: no requiere acción del vendedor.", state)
 
         created = raw.get("created_date")
+        # Accepted outside Odoo (e.g. in the Liverpool portal): keep Liverpool's
+        # acceptance date so the labels flow ("Consultar documentos") opens.
+        accepted = raw.get("acceptance_decision_date") if state != "WAITING_ACCEPTANCE" else None
         name_parts = [customer.get("firstname"), customer.get("lastname")]
         return {
             "external_id": raw["commercial_id"],
@@ -584,6 +612,7 @@ class MktChannel(models.Model):
             "amount_total": raw.get("total_price") or raw.get("price") or 0.0,
             "importable": not skip_reason,
             "to_accept": state == "WAITING_ACCEPTANCE",
+            "accepted_date": dateparser.isoparse(accepted).astimezone(timezone.utc).replace(tzinfo=None) if accepted else False,
             "skip_reason": skip_reason,
             "customer": {
                 "external_id": customer.get("customer_id"),
@@ -733,6 +762,13 @@ class MktChannel(models.Model):
             ]
             if too_big:
                 problems.append(self.env._("Medidas fuera de los límites de Liverpool: %s", ", ".join(too_big)))
+        too_small = [
+            self.env._("%(label)s de la caja %(value)s cm (mínimo %(min)s)", label=label, value=values[key], min=minimum)
+            for key, (minimum, label) in PACKAGE_MINIMUMS.items()
+            if values.get(key) and values[key] < minimum
+        ]
+        if too_small:
+            problems.append(self.env._("Liverpool rechaza la caja: %s. Corrígela en el producto.", ", ".join(too_small)))
         return problems
 
     def _adapter_offer_file(self, operation, keys, rows):
@@ -824,8 +860,14 @@ class MktChannel(models.Model):
             )
         )
         status = data.get("status") or ""
+        # A file with rejected lines ends as FAILED, with nothing pending and
+        # "has_error_report": true. The offers manual: "SI el import_status
+        # arrojó has_error_report: true, podemos consultar el reporte de error
+        # utilizando la API EUOFER-03".
+        failed_done = (status == OFFER_STATUS_FAILED and data.get("lines_in_pending") == 0
+                       and bool(data.get("has_error_report")))
         return {
-            "finished": status == OFFER_STATUS_DONE,
+            "finished": status == OFFER_STATUS_DONE or failed_done,
             "status": status,
             "has_error_report": bool(data.get("has_error_report")),
             "lines_read": data.get("lines_read"),
@@ -867,9 +909,16 @@ class MktChannel(models.Model):
         if not rows or "sku" not in rows[0]:
             return {}
         header, sku_index = rows[0], rows[0].index("sku")
+        # Liverpool names the column "error-message"; without it the error is
+        # an extra last column.
+        named = header.index("error-message") if "error-message" in header else None
         errors = {}
         for row in rows[1:]:
-            if len(row) > len(header) and len(row) > sku_index:
+            if len(row) <= sku_index or not row[sku_index]:
+                continue
+            if named is not None and len(row) > named:
+                errors[row[sku_index]] = row[named] or "Error sin detalle"
+            elif named is None and len(row) > len(header):
                 errors[row[sku_index]] = row[-1] or "Error sin detalle"
         return errors
 

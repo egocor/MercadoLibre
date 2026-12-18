@@ -10,6 +10,11 @@ INTEGRATIONS = [
     ("other", "Otra"),
 ]
 
+# HTTP codes that mean the marketplace itself failed (its gateway did not
+# answer in time). The call stays in the log as evidence, but it is not the
+# seller's error, so it does not count in the KPI.
+MARKETPLACE_FAULT_CODES = (504,)
+
 
 class MktLog(models.Model):
     """One row per API call. Marketplaces measure the seller by the share of
@@ -25,6 +30,11 @@ class MktLog(models.Model):
     url = fields.Char(string="URL")
     status_code = fields.Integer(string="Código HTTP")
     ok = fields.Boolean(string="Correcta", index=True)
+    marketplace_fault = fields.Boolean(
+        string="Falla del marketplace", compute="_compute_marketplace_fault", store=True, index=True,
+        help="El marketplace no respondió (HTTP 504). Se guarda como evidencia por si hay "
+        "reclamo o penalización, pero no cuenta en nuestro KPI.",
+    )
     duration_ms = fields.Integer(string="Duración (ms)")
     message = fields.Text(string="Detalle")
     # QA evidence asks for the request and the response of every API: kept
@@ -48,12 +58,18 @@ class MktLog(models.Model):
         for log in self:
             log.integration = log.channel_id._adapter_log_integration(log.operation or "")
 
-    @api.depends("ok")
+    @api.depends("ok", "status_code")
+    def _compute_marketplace_fault(self):
+        for log in self:
+            log.marketplace_fault = not log.ok and log.status_code in MARKETPLACE_FAULT_CODES
+
+    @api.depends("ok", "marketplace_fault")
     def _compute_ok_rate(self):
         for log in self:
             log.ok_rate = 100.0 if log.ok else 0.0
-            log.call_count = 1
-            log.error_count = 0 if log.ok else 1
+            # A marketplace fault is evidence only: it is not a call of ours in the KPI.
+            log.call_count = 0 if log.marketplace_fault else 1
+            log.error_count = 0 if log.ok or log.marketplace_fault else 1
 
     @api.depends("method", "url", "request_headers", "request_body")
     def _compute_curl(self):

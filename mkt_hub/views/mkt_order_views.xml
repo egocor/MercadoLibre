@@ -50,6 +50,9 @@
                     <button name="action_open_operations" type="object" string="Volver a descargar guías"
                             context="{'mkt_operation': 'fetch_labels'}"
                             invisible="not labels_date"/>
+                    <button name="action_sync_sale" type="object" string="Actualizar venta según estado"
+                            invisible="not sale_order_id"
+                            help="Confirma, valida la entrega o cancela la venta según el estado guardado del marketplace. No llama al marketplace."/>
                     <field name="state" widget="statusbar" statusbar_visible="new,done"/>
                 </header>
                 <sheet>

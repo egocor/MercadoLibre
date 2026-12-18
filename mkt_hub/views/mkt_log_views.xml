@@ -4,7 +4,8 @@
         <field name="name">mkt.log.list</field>
         <field name="model">mkt.log</field>
         <field name="arch" type="xml">
-            <list create="0" edit="0" decoration-danger="not ok">
+            <list create="0" edit="0" decoration-danger="not ok and not marketplace_fault"
+                  decoration-warning="marketplace_fault">
                 <field name="create_date" string="Fecha"/>
                 <field name="channel_id"/>
                 <field name="integration"/>
@@ -12,6 +13,7 @@
                 <field name="method"/>
                 <field name="status_code"/>
                 <field name="ok"/>
+                <field name="marketplace_fault" string="Falla Liverpool (no cuenta en KPI)" optional="show"/>
                 <field name="duration_ms" optional="show"/>
                 <field name="url" optional="hide"/>
                 <field name="message" optional="show"/>
@@ -36,6 +38,7 @@
                         <group>
                             <field name="status_code"/>
                             <field name="ok"/>
+                            <field name="marketplace_fault" invisible="not marketplace_fault"/>
                             <field name="duration_ms"/>
                         </group>
                     </group>
@@ -78,6 +81,8 @@
                 <field name="channel_id"/>
                 <field name="integration"/>
                 <filter name="failed" string="Con error" domain="[('ok', '=', False)]"/>
+                <filter name="marketplace_fault" string="Falla del marketplace (504, no cuenta en KPI)"
+                        domain="[('marketplace_fault', '=', True)]"/>
                 <filter name="this_month" string="Este mes"
                         domain="[('create_date', '&gt;=', (context_today() + relativedelta(day=1)).strftime('%Y-%m-%d'))]"/>
                 <separator/>
@@ -140,8 +145,10 @@
         <field name="res_model">mkt.log</field>
         <field name="view_mode">pivot,graph,list,form</field>
         <field name="view_id" ref="view_mkt_log_pivot"/>
+        <field name="domain">[('marketplace_fault', '=', False)]</field>
         <field name="help" type="html">
-            <p>% de llamadas sin error por mes y por integración. La meta es 99 % o más.</p>
+            <p>% de llamadas sin error por mes y por integración. La meta es 99 % o más.
+            Las fallas del marketplace (504) no cuentan; se ven en la bitácora.</p>
         </field>
     </record>
 </odoo>

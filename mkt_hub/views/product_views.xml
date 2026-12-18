@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Own shipping box: on the template form (single variant) and the variant form. -->
+    <record id="product_template_form_view_mkt_box" model="ir.ui.view">
+        <field name="name">product.template.form.mkt.box</field>
+        <field name="model">product.template</field>
+        <field name="inherit_id" ref="product.product_template_form_view"/>
+        <field name="arch" type="xml">
+            <div name="volume" position="after">
+                <label for="mkt_ship_length" string="Caja de envío (cm)"
+                       invisible="product_variant_count &gt; 1 and not is_product_variant"/>
+                <div class="o_row" name="mkt_ship_box"
+                     invisible="product_variant_count &gt; 1 and not is_product_variant">
+                    <field name="mkt_ship_length" class="oe_inline" style="max-width: 4rem;" placeholder="Largo"/>
+                    <span>×</span>
+                    <field name="mkt_ship_width" class="oe_inline" style="max-width: 4rem;" placeholder="Ancho"/>
+                    <span>×</span>
+                    <field name="mkt_ship_height" class="oe_inline" style="max-width: 4rem;" placeholder="Alto"/>
+                </div>
+            </div>
+        </field>
+    </record>
+
+    <record id="product_variant_easy_edit_view_mkt_box" model="ir.ui.view">
+        <field name="name">product.product.easy.edit.mkt.box</field>
+        <field name="model">product.product</field>
+        <field name="inherit_id" ref="product.product_variant_easy_edit_view"/>
+        <field name="arch" type="xml">
+            <group name="weight" position="inside">
+                <label for="mkt_ship_length" string="Caja de envío (cm)"/>
+                <div class="d-flex">
+                    <field name="mkt_ship_length" class="oe_inline" placeholder="Largo"/>
+                    <span class="mx-1">×</span>
+                    <field name="mkt_ship_width" class="oe_inline" placeholder="Ancho"/>
+                    <span class="mx-1">×</span>
+                    <field name="mkt_ship_height" class="oe_inline" placeholder="Alto"/>
+                </div>
+            </group>
+        </field>
+    </record>
+</odoo>

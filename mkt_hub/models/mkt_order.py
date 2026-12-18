@@ -116,6 +116,9 @@ class MktOrder(models.Model):
         }
         order = self.search([("channel_id", "=", channel.id), ("external_id", "=", norm["external_id"])])
         vals["to_accept"] = order._is_to_accept(norm)
+        # Accepted directly in the marketplace: Odoo never saw the acceptance.
+        if norm.get("accepted_date") and not order.accepted_date:
+            vals["accepted_date"] = norm["accepted_date"]
         if order:
             order.write(vals)
             # An order that was not importable (e.g. still unknown state) may
@@ -295,6 +298,101 @@ class MktOrder(models.Model):
         return checks
 
     # ------------------------------------------------------------------
+    # Sale follows the marketplace state (no marketplace calls)
+    # ------------------------------------------------------------------
+    SALE_NOTE_PREFIX = "Venta: "
+
+    def action_sync_sale(self):
+        """Button: apply the saved marketplace state to the sale, now."""
+        self._sync_sale_from_state()
+        return {"type": "ir.actions.client", "tag": "soft_reload"}
+
+    def _sync_sale_from_state(self):
+        """Confirm, deliver or cancel the sale according to ``mkt_state``.
+        Each step runs on its own: a delivery that cannot be validated keeps
+        the confirmation. Problems are written on the order, never raised."""
+        for order in self.filtered("sale_order_id"):
+            step = order.channel_id._adapter_sale_step(order.mkt_state)
+            if not step:
+                continue
+            notes = []
+            if step == "cancel":
+                notes.append(order._sale_step(order._sale_cancel))
+            else:
+                notes.append(order._sale_step(order._sale_confirm))
+                if step == "deliver":
+                    notes.append(order._sale_step(order._sale_deliver))
+            notes = [n for n in notes if n]
+            if notes:
+                order.message = self.SALE_NOTE_PREFIX + " ".join(notes)
+            elif (order.message or "").startswith(self.SALE_NOTE_PREFIX):
+                order.message = False
+
+    def _sale_step(self, method):
+        try:
+            with self.env.cr.savepoint():
+                return method()
+        except Exception as e:  # noqa: BLE001 — kept on the order
+            return str(e)
+
+    def _sale_confirm(self):
+        sale = self.sale_order_id.with_company(self.company_id)
+        if sale.state in ("draft", "sent"):
+            sale.action_confirm()
+            sale.message_post(body=self.env._(
+                "Confirmada sola: %(order)s está en estado %(state)s en el marketplace.",
+                order=self.name, state=self.mkt_state,
+            ))
+        return False
+
+    def _sale_deliver(self):
+        sale = self.sale_order_id.with_company(self.company_id)
+        if sale.state != "sale":
+            return False
+        pickings = sale.picking_ids.filtered(
+            lambda p: p.picking_type_code == "outgoing" and p.state not in ("done", "cancel")
+        )
+        for picking in pickings:
+            if picking.state != "assigned":
+                picking.action_assign()
+            moves = picking.move_ids.filtered(lambda m: m.state != "cancel")
+            short = moves.filtered(lambda m: m.quantity < m.product_uom_qty)
+            if picking.state != "assigned" or short:
+                raise UserError(self.env._(
+                    "la entrega %(picking)s no se validó: falta existencia de %(products)s.",
+                    picking=picking.name,
+                    products=", ".join((short or moves).mapped(lambda m: m.product_id.default_code or m.product_id.name)),
+                ))
+            moves.picked = True
+            res = picking.with_context(skip_backorder=True, skip_sms=True).button_validate()
+            if res is not True:
+                raise UserError(self.env._("la entrega %s pide una confirmación: valídala a mano.", picking.name))
+            picking.message_post(body=self.env._(
+                "Validada sola: %(order)s está en estado %(state)s en el marketplace.",
+                order=self.name, state=self.mkt_state,
+            ))
+        return False
+
+    def _sale_cancel(self):
+        sale = self.sale_order_id.with_company(self.company_id)
+        if sale.state == "cancel":
+            return False
+        if sale.picking_ids.filtered(lambda p: p.picking_type_code == "outgoing" and p.state == "done"):
+            return self.env._(
+                "el marketplace marca %s pero la mercancía ya salió: revisa la devolución.", self.mkt_state
+            )
+        if sale.invoice_ids.filtered(lambda m: m.state == "posted"):
+            return self.env._(
+                "el marketplace marca %s pero la venta tiene factura publicada: cancélala a mano.", self.mkt_state
+            )
+        sale._action_cancel()
+        sale.message_post(body=self.env._(
+            "Cancelada sola: %(order)s está en estado %(state)s en el marketplace.",
+            order=self.name, state=self.mkt_state,
+        ))
+        return False
+
+    # ------------------------------------------------------------------
     # Accept
     # ------------------------------------------------------------------
     def action_accept(self):
@@ -324,7 +422,8 @@ class MktOrder(models.Model):
             done += 1
             try:
                 with self.env.cr.savepoint():
-                    order.sale_order_id.with_company(order.company_id).action_confirm()
+                    if order.sale_order_id.state in ("draft", "sent"):
+                        order.sale_order_id.with_company(order.company_id).action_confirm()
             except Exception as e:  # noqa: BLE001
                 order.message = self.env._(
                     "Aceptado en el marketplace, pero el pedido de venta no se confirmó: %s", e

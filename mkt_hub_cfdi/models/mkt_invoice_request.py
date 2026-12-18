@@ -310,9 +310,16 @@ class MktInvoiceRequest(models.Model):
         self.ensure_one()
         return bool(self.response_sent_date and (not self.last_sync_date or self.last_sync_date <= self.response_sent_date))
 
+    def _file_bytes(self, fname):
+        """Real content of a binary field. Screens read records with
+        ``bin_size=True``, where the field holds a size text ("45 KB")."""
+        self.ensure_one()
+        value = self.with_context(bin_size=False)[fname]
+        return base64.b64decode(value) if value else b""
+
     def _xml_uuid(self):
         self.ensure_one()
-        root = etree.fromstring(base64.b64decode(self.xml_file))
+        root = etree.fromstring(self._file_bytes("xml_file"))
         stamps = root.xpath("//*[local-name()='TimbreFiscalDigital']")
         return (stamps[0].get("UUID") or "").upper() if stamps else ""
 
@@ -332,7 +339,7 @@ class MktInvoiceRequest(models.Model):
         check(not self._sent_not_confirmed(), env_._(
             "Sin envío pendiente de confirmar (si ya se envió, primero consulta el estatus)."
         ))
-        pdf = base64.b64decode(self.pdf_file) if self.pdf_file else b""
+        pdf = self._file_bytes("pdf_file")
         check(pdf.startswith(b"%PDF") and (self.pdf_filename or "").lower().endswith(".pdf"), env_._(
             "PDF adjunto: %s.", self.pdf_filename or "falta",
         ))
@@ -391,8 +398,8 @@ class MktInvoiceRequest(models.Model):
             return self._notify(self.env._("No se envió: el marketplace la muestra como %s.", self.mkt_status), "warning")
         body = channel._adapter_send_invoice(
             self.order_ref,
-            (self.pdf_filename, base64.b64decode(self.pdf_file)),
-            (self.xml_filename, base64.b64decode(self.xml_file)),
+            (self.pdf_filename, self._file_bytes("pdf_file")),
+            (self.xml_filename, self._file_bytes("xml_file")),
         )
         self.write({
             "response_sent_date": fields.Datetime.now(),

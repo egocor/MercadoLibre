@@ -81,6 +81,7 @@
                                     <field name="auto_import"/>
                                     <field name="import_from"/>
                                     <field name="last_import_date"/>
+                                    <field name="sync_sale_state"/>
                                 </group>
                                 <group>
                                     <field name="prices_include_tax"/>

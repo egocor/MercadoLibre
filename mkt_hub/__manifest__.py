@@ -1,6 +1,6 @@
 {
     "name": "Marketplace Hub",
-    "version": "19.0.0.13.0",
+    "version": "19.0.0.16.0",
     "summary": "Núcleo para conectar Odoo con marketplaces (pedidos, catálogo, bitácora)",
     "description": """
 Hub de marketplaces
@@ -34,6 +34,7 @@ Cada marketplace se agrega como un módulo adaptador (ej. mkt_liverpool).
         "wizard/mkt_operation_wizard_views.xml",
         "views/sale_order_views.xml",
         "views/product_category_views.xml",
+        "views/product_views.xml",
         "views/menu.xml",
     ],
     "installable": True,

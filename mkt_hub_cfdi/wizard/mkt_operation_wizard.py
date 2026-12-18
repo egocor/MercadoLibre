@@ -1,4 +1,4 @@
-from odoo import fields, models
+from odoo import api, fields, models
 
 # Invoice operations: the method, whether it calls the marketplace and the
 # model whose record runs it.
@@ -25,6 +25,13 @@ class MktOperationWizard(models.TransientModel):
     invoice_request_id = fields.Many2one(
         "mkt.invoice.request", string="Solicitud de factura", domain="[('channel_id', '=', channel_id)]",
     )
+
+    # The locks and the text also depend on the request and the order ref
+    # chosen here; without this the screen kept the old locks (false ❌ and
+    # no "Autorizo").
+    @api.depends("channel_id", "operation", "order_id", "invoice_request_id", "invoice_order_ref")
+    def _compute_preview(self):
+        return super()._compute_preview()
 
     def _operation_spec(self):
         if self.operation in INVOICE_OPERATIONS:
