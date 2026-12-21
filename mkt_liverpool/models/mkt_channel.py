@@ -6,6 +6,7 @@ import mimetypes
 import time
 import zipfile
 from datetime import timezone
+from decimal import ROUND_HALF_UP, Decimal
 from zoneinfo import ZoneInfo
 
 import requests
@@ -333,10 +334,19 @@ class MktChannel(models.Model):
                     "La línea %(line)s es \"%(kind)s\", no Soft Line: Big Ticket pide bultos, peso con empaque y "
                     "modelo.", line=line.get("order_line_id"), kind=kind or "sin tipo",
                 ))
-        declared = sum(line.get("price") or 0 for line in lines)
-        if declared <= 0 or declared != int(declared):
-            problems.append(env_._("El valor declarado (%s) no es un entero mayor a 0.", declared))
+        declared = self._lv_declared_value(raw)
+        if declared <= 0:
+            problems.append(env_._("El valor declarado (%s) no es mayor a 0.", declared))
         return problems
+
+    @staticmethod
+    def _lv_declared_value(raw):
+        """EUREM-31 declared value: "el monto general del precio de todos los
+        SKU", sent as a whole number (the manual allows no decimals). Liverpool
+        discounts leave cents (399 at 5 % = 379.05), so the total is rounded
+        to the peso, half up (decision of the user, 2026-12-21)."""
+        total = sum(Decimal(str(line.get("price") or 0)) for line in raw.get("order_lines") or [])
+        return int(total.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
     def _adapter_sale_step(self, mkt_state):
         if self.backend != "liverpool":
@@ -356,7 +366,7 @@ class MktChannel(models.Model):
             if not problems:
                 checks.append(("ok", env_._(
                     "Reglas del manual con los datos guardados: WAITING_ACCEPTANCE, no Fulfillment, solo Soft Line, "
-                    "valor declarado entero (%s).", int(sum(l.get("price") or 0 for l in raw.get("order_lines") or [])),
+                    "valor declarado redondeado al peso (%s).", self._lv_declared_value(raw),
                 )))
             if order.package_ids:
                 try:
@@ -418,14 +428,12 @@ class MktChannel(models.Model):
         """EUREM-31 body. The manual: values joined by "|" per parcel, and the
         declared value is "el monto general del precio de todos los SKUs",
         taken from the order as Liverpool has it (EUREM-11)."""
-        declared = sum(line.get("price") or 0 for line in raw.get("order_lines") or [])
-        if declared != int(declared) or declared <= 0:
-            raise UserError(self.env._(
-                "El valor declarado (%s) no es un número entero; Liverpool solo acepta enteros.", declared
-            ))
+        declared = self._lv_declared_value(raw)
+        if declared <= 0:
+            raise UserError(self.env._("El valor declarado (%s) no es mayor a 0.", declared))
         fields_ = [
             {"code": "mkp-numberof-trackid", "value": str(len(values["weight"]))},
-            {"code": "declared-value", "value": str(int(declared))},
+            {"code": "declared-value", "value": str(declared)},
         ]
         fields_ += [{"code": code, "value": "|".join(str(v) for v in row)} for code, row in values.items()]
         return {"order_additional_fields": fields_}
